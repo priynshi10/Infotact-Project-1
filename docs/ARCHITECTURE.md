@@ -21,6 +21,18 @@ The supported software backend is NumPy/SciPy. GNU Radio remains optional. `Sign
 
 The ML path has explicit `numpy_baseline` and `pytorch_autoencoder` selectors. Existing NumPy models remain loadable; PyTorch checkpoints are CPU state dictionaries plus a separate JSON metadata record.
 
+## Real-time dashboard API
+
+The existing loopback HTTP server exposes bounded processed DSP snapshots:
+
+- `GET /api/signals/rf`
+- `GET /api/signals/acoustic`
+- `GET /api/waterfall/rf`
+- `GET /api/waterfall/acoustic`
+- `GET /api/signals`
+
+These endpoints serialize only finite NumPy-derived values. Spectrum and waveform arrays are downsampled for bounded responses. Source provenance is taken from `RFProcessedWindow` or `AcousticProcessedChunk`; no sensor connectivity or synthetic state is inferred by the frontend.
+
 ## Virtual hardware path
 
 `aetherhound/hardware/virtual_sdr.py` provides receive-only deterministic IQ generation and `.npy`/`.npz` playback. Every window is labelled `VIRTUAL_SDR`, uses a bounded queue and can feed `RFProcessor` directly.

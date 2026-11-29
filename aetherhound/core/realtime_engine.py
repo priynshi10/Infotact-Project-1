@@ -18,6 +18,10 @@ import numpy as np
 
 from aetherhound.detection.acoustic_detector import AcousticAlertEvent, AcousticDetector
 from aetherhound.detection.morse_detector import MorsePatternEvent, RealtimeMorseDetector
+from aetherhound.detection.anomaly_detector import PyTorchAutoencoderDetector, extract_numeric_features
+from scipy.signal import resample_poly
+from math import gcd
+from pathlib import Path
 from aetherhound.detection.rf_detector import RFAlertEvent, RFDetector
 from aetherhound.dsp.acoustic_processor import AcousticProcessedChunk, AcousticProcessor
 from aetherhound.dsp.rf_processor import RFProcessedWindow, RFProcessor
@@ -105,6 +109,19 @@ class RealtimeEngine:
         self.rf_detector = RFDetector(self.config.rf)
         self.acoustic_detector = AcousticDetector(self.config.acoustic)
         self.morse_detector = RealtimeMorseDetector(self.config.morse)
+
+        # Optional trained acoustic anomaly model
+        self.autoencoder_detector = None
+        self._autoencoder_last_status = "NOT EVALUATED"
+        model_dir = Path(self.data_dir) / "models" / "anomaly"
+        try:
+            if (model_dir / "pytorch_autoencoder.pt").is_file():
+                self.autoencoder_detector = PyTorchAutoencoderDetector.load(str(model_dir))
+                print(f"[ML] Acoustic Autoencoder loaded; threshold={self.autoencoder_detector.threshold:.6f}", flush=True)
+            else:
+                print(f"[ML] Trained Autoencoder not found: {model_dir}", flush=True)
+        except Exception as exc:
+            print(f"[ML] Autoencoder unavailable: {exc}", flush=True)
 
         # Threading and control
         self._is_running = threading.Event()
@@ -209,6 +226,9 @@ class RealtimeEngine:
         proc = self.acoustic_processor.process_chunk(chunk)
         alert = self.acoustic_detector.update(proc)
         morse_alert = self.morse_detector.process_chunk(proc)
+        self._score_acoustic_autoencoder(
+            proc, input_mode="synthetic" if proc.is_synthetic else "file"
+        )
         latency_ms = (time.perf_counter() - t0) * 1000.0
         with self._telemetry_lock:
             self._telemetry.acoustic_sample_rate_hz = chunk.sample_rate_hz
@@ -306,6 +326,9 @@ class RealtimeEngine:
 
             # Run Real-Time Morse detector
             morse_alert = self.morse_detector.process_chunk(proc_chunk)
+            self._score_acoustic_autoencoder(
+                proc_chunk, input_mode="synthetic" if proc_chunk.is_synthetic else "hardware"
+            )
 
             latency_ms = (time.perf_counter() - t0) * 1000.0
 
@@ -332,6 +355,67 @@ class RealtimeEngine:
                     # Keep pattern alert sticky for a few seconds
                     pass
 
+    def _score_acoustic_autoencoder(self, proc_chunk, input_mode: str = "hardware"):
+        """Score raw acoustic samples using the trained 44.1 kHz feature contract."""
+        detector = self.autoencoder_detector
+        if detector is None:
+            return None
+
+        try:
+            samples = np.asarray(proc_chunk.raw_samples, dtype=np.float32)
+            if samples.ndim != 1 or samples.size < 32:
+                return None
+
+            source_rate = int(proc_chunk.sample_rate_hz)
+            target_rate = 44100
+            if source_rate <= 0:
+                return None
+            if source_rate != target_rate:
+                divisor = gcd(source_rate, target_rate)
+                samples = resample_poly(samples, target_rate // divisor, source_rate // divisor)
+
+            features = extract_numeric_features(samples, target_rate)
+            timestamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            prediction = detector.predict(
+                features, source_id="ACOUSTIC-AE", timestamp=timestamp,
+                signal_type="ACOUSTIC", input_mode=input_mode,
+            )
+
+            status = prediction["status"]
+            with self._telemetry_lock:
+                self._telemetry.anomaly_score = float(prediction["anomaly_score"])
+                self._telemetry.anomaly_threshold = float(prediction["threshold"])
+                self._telemetry.anomaly_status = status
+                self._telemetry.baseline_model_status = "TRAINED"
+
+            if status == "ANOMALY" and self._autoencoder_last_status != "ANOMALY":
+                event = {
+                    "timestamp": timestamp,
+                    "sensor": "ACOUSTIC-AE",
+                    "event": "Autoencoder Acoustic Anomaly",
+                    "evidence": f"Reconstruction score {prediction['anomaly_score']:.6f} >= threshold {prediction['threshold']:.6f}",
+                    "anomaly_score": prediction["anomaly_score"],
+                    "threshold": prediction["threshold"],
+                    "signal_type": "ACOUSTIC",
+                    "input_mode": input_mode,
+                    "detector_type": prediction["detector_type"],
+                }
+                self._recent_events_deque.append(event)
+                self._write_jsonl("anomaly_events.jsonl", event)
+                for callback in self._event_callbacks:
+                    try:
+                        callback("AUTOENCODER_ALERT", event)
+                    except Exception:
+                        pass
+
+            self._autoencoder_last_status = status
+            return prediction
+        except Exception as exc:
+            with self._telemetry_lock:
+                self._telemetry.anomaly_status = "SCORING ERROR"
+            print(f"[ML] Acoustic scoring error: {exc}", flush=True)
+            return None
+
     def _handle_rf_alert(self, alert: RFAlertEvent) -> None:
         event_dict = {
             "timestamp": time.strftime("%H:%M:%S", time.localtime(alert.timestamp)),
@@ -339,6 +423,12 @@ class RealtimeEngine:
             "event": alert.event_type,
             "evidence": f"Peak {alert.signal_power_db} dB at {alert.detected_freq_hz / 1e6:.3f} MHz (+{alert.deviation_db} dB)",
         }
+        print(
+            f"[DETECTION] RF | {alert.event_type} | sensor={alert.sensor_id} | "
+            f"freq_hz={alert.detected_freq_hz:.1f} power_db={alert.signal_power_db} "
+            f"deviation_db={alert.deviation_db}",
+            flush=True,
+        )
         self._recent_events_deque.append(event_dict)
         self._write_jsonl("rf_events.jsonl", asdict(alert))
         for cb in self._event_callbacks:
@@ -354,6 +444,12 @@ class RealtimeEngine:
             "event": alert.event_type,
             "evidence": f"Freq {alert.dominant_frequency_hz} Hz, Pulses: {alert.pulse_count}, RMS {alert.rms_energy}",
         }
+        print(
+            f"[DETECTION] ACOUSTIC | {alert.event_type} | sensor={alert.sensor_id} | "
+            f"freq_hz={alert.dominant_frequency_hz:.1f} pulse_count={alert.pulse_count} "
+            f"rms_energy={alert.rms_energy}",
+            flush=True,
+        )
         self._recent_events_deque.append(event_dict)
         self._write_jsonl("acoustic_events.jsonl", asdict(alert))
         for cb in self._event_callbacks:
@@ -369,6 +465,11 @@ class RealtimeEngine:
             "event": f"SOS Pattern ({alert.source})",
             "evidence": f"Morse: {alert.decoded_morse} (Conf: {alert.match_score * 100:.1f}%)",
         }
+        print(
+            f"[DETECTION] MORSE | SOS Pattern ({alert.source}) | sensor={alert.sensor_id} | "
+            f"decoded={alert.decoded_morse} confidence={alert.match_score * 100:.1f}% ",
+            flush=True,
+        )
         self._recent_events_deque.append(event_dict)
         self._write_jsonl("morse_events.jsonl", asdict(alert))
         for cb in self._event_callbacks:

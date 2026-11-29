@@ -3,6 +3,24 @@
 
 ```powershell
 
+## Live dashboard signal endpoints
+
+Print only new detections in a plain terminal:
+
+```powershell
+python -m aetherhound.scripts.terminal_monitor --interval 1
+```
+
+Start the API in synthetic mode for a software-only real-time demonstration:
+
+```powershell
+$env:AETHERHOUND_SOURCE_MODE="synthetic"
+npm run api
+npm run dev
+```
+
+The dashboard polls `/api/signals/rf`, `/api/signals/acoustic`, `/api/waterfall/rf`, and `/api/waterfall/acoustic`. API monitoring can be started from the dashboard controls or with `POST /api/monitoring/start`.powershell
+
 ## Virtual SDR and Raspberry Pi support
 
 ```powershell

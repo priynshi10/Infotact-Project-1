@@ -10,6 +10,7 @@ from aetherhound.core.evidence_metadata import (
     SOURCE_TYPE_SYNTHETIC_SIMULATION,
 )
 from aetherhound.core.realtime_engine import RealtimeEngine
+from aetherhound.detection.rf_detector import RFAlertEvent
 
 
 def test_rf_detection_mapping_preserves_synthetic_source_and_metrics():
@@ -121,6 +122,21 @@ def test_mapping_does_not_invent_missing_metadata_and_sanitizes_evidence_ref():
     assert invalid_source.source_type is None
 
 
+def test_conflicting_historical_source_metadata_is_unknown():
+    record = map_detector_event(
+        "MORSE_ALERT",
+        {
+            "event_type": "Covert Acoustic Morse Channel Detected",
+            "source_type": SOURCE_TYPE_LIVE_HARDWARE,
+            "source": "SYNTHETIC TEST",
+            "is_synthetic": True,
+            "timestamp": 1794469280.4,
+        },
+    )
+    assert record is not None
+    assert record.source_type is None
+
+
 def test_source_classification_requires_explicit_hardware_provenance():
     cases = (
         ({"source_type": SOURCE_TYPE_LIVE_HARDWARE, "is_synthetic": False}, SOURCE_TYPE_LIVE_HARDWARE),
@@ -227,6 +243,27 @@ def test_synthetic_engine_snapshot_never_claims_physical_connection(tmp_path):
         engine.stop()
 
 
+def test_engine_event_prints_terminal_detection_line(tmp_path, capsys):
+    engine = RealtimeEngine(data_dir=str(tmp_path / "data"))
+    alert = RFAlertEvent(
+        timestamp=1794469280.4,
+        sensor_id="SDR-01",
+        event_type="Unusual RF Spectral Activity",
+        detected_freq_hz=434_070_000.0,
+        signal_power_db=-42.5,
+        noise_floor_db=-50.7,
+        deviation_db=8.2,
+        sigma_deviation=4.1,
+        persistence_windows=3,
+    )
+
+    engine._handle_rf_alert(alert)
+
+    terminal_output = capsys.readouterr().out
+    assert "[DETECTION] RF | Unusual RF Spectral Activity" in terminal_output
+    assert "sensor=SDR-01" in terminal_output
+
+
 def test_history_deduplicates_persisted_and_polled_events(tmp_path):
     data_dir = tmp_path / "data"
     events_dir = data_dir / "events"
@@ -267,6 +304,66 @@ def test_http_monitoring_endpoint_returns_empty_snapshot(tmp_path):
         server.shutdown()
         server.server_close()
         server_thread.join(timeout=2)
+
+
+def test_empty_signal_and_waterfall_endpoints_are_safe(tmp_path):
+    engine = RealtimeEngine(data_dir=str(tmp_path / "data"))
+    service = DetectionService(data_dir=str(tmp_path / "data"), engine=engine)
+    server = create_server(service, port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        for route in (
+            "/api/signals/rf",
+            "/api/signals/acoustic",
+            "/api/waterfall/rf",
+            "/api/waterfall/acoustic",
+        ):
+            with urlopen(f"http://127.0.0.1:{server.server_port}{route}", timeout=2) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            assert payload["available"] is False
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_synthetic_signal_endpoints_return_bounded_finite_arrays(tmp_path):
+    engine = RealtimeEngine(
+        synthetic_rf=True,
+        synthetic_audio=True,
+        data_dir=str(tmp_path / "data"),
+    )
+    service = DetectionService(data_dir=str(tmp_path / "data"), engine=engine)
+    engine.start()
+    try:
+        import time
+        time.sleep(0.35)
+        rf = service.rf_signals()
+        acoustic = service.acoustic_signals()
+        rf_waterfall = service.waterfall_signals("rf")
+        acoustic_waterfall = service.waterfall_signals("acoustic")
+
+        assert rf["available"] is True
+        assert rf["source_type"] == SOURCE_TYPE_SYNTHETIC_SIMULATION
+        assert len(rf["frequencies_hz"]) <= 1024
+        assert len(rf["spectrum_db"]) <= 1024
+        assert all(
+            isinstance(value, (int, float)) and not isinstance(value, bool)
+            for value in rf["frequencies_hz"] + rf["spectrum_db"]
+        )
+
+        assert acoustic["available"] is True
+        assert acoustic["source_type"] == SOURCE_TYPE_SYNTHETIC_SIMULATION
+        assert len(acoustic["waveform"]) <= 2048
+        assert len(acoustic["envelope"]) <= 2048
+
+        assert rf_waterfall["available"] is True
+        assert acoustic_waterfall["available"] is True
+        assert len(rf_waterfall["rows"]) <= 64
+        assert len(acoustic_waterfall["rows"]) <= 64
+    finally:
+        engine.stop()
 
 def test_monitoring_post_origin_validation(tmp_path):
     class StubService:
@@ -314,3 +411,36 @@ def test_monitoring_post_origin_validation(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_snapshot_contains_session_and_processing_states(tmp_path):
+    engine = RealtimeEngine(data_dir=str(tmp_path / "data"))
+    service = DetectionService(data_dir=str(tmp_path / "data"), engine=engine)
+    snapshot = service.snapshot()
+    assert snapshot["session_id"]
+    assert snapshot["session_started_at"]
+    assert snapshot["current_session_event_count"] == 0
+    assert snapshot["acquisition_state"] == "STOPPED"
+    assert snapshot["dsp_state"] == "STOPPED"
+    assert snapshot["detection_state"] == "STOPPED"
+    assert snapshot["latest_rf_processed_at"] is None
+    assert snapshot["latest_acoustic_processed_at"] is None
+
+
+def test_synthetic_demo_processes_real_detectors(tmp_path):
+    engine = RealtimeEngine(
+        synthetic_rf=True,
+        synthetic_audio=True,
+        data_dir=str(tmp_path / "data"),
+    )
+    service = DetectionService(data_dir=str(tmp_path / "data"), engine=engine)
+    result = service.run_synthetic_demo()
+    assert result["mode"] == SOURCE_TYPE_SYNTHETIC_SIMULATION
+    assert result["rf_burst_windows"] == 5
+    assert result["rf_detected"] is True
+    assert result["acoustic_pulse_chunks"] == 15
+    assert isinstance(result["morse_detected"], bool)
+    assert result["evidence"]["rf_iq"].endswith(".npy")
+    assert result["evidence"]["acoustic_wav"].endswith(".wav")
+    assert len(result["evidence"]["rf_iq_sha256"]) == 64
+    assert len(result["evidence"]["acoustic_wav_sha256"]) == 64

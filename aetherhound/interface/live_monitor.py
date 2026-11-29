@@ -1,4 +1,4 @@
-"""
+﻿"""
 AetherHound Real-Time Terminal Monitoring Interface
 Full-screen live telemetry display built with Rich.
 Presents dual-channel RF & Acoustic SIGINT surveillance, anomaly indicators,
@@ -43,7 +43,7 @@ class LiveMonitorInterface:
     def __init__(
         self,
         engine: RealtimeEngine,
-        refresh_rate_hz: float = 4.0,
+        refresh_rate_hz: float = 30.0,
         operating_mode: Literal["DEMO", "FILE", "HARDWARE"] = "DEMO",
         signal_type: Literal["ACOUSTIC", "RF"] = "RF",
         input_path: Optional[str] = None,
@@ -52,6 +52,7 @@ class LiveMonitorInterface:
     ):
         self.engine = engine
         self.refresh_rate_hz = refresh_rate_hz
+        self.current_fps = 0.0
         self.console = Console()
         self._is_running = False
         self.operating_mode = operating_mode
@@ -82,29 +83,29 @@ class LiveMonitorInterface:
             else f"{self.detector_type}: NOT TRAINED"
         )
 
-        # Main vertical split: Header, Body, Events, Footer
+        # Main vertical split: Header, Sensors, Detection, Spectrum, Waterfall, Events, Footer
         layout.split_column(
             Layout(name="header", size=3),
             Layout(name="body", ratio=2),
+            Layout(name="detection_status", size=7),
             Layout(name="spectrum", size=7),
             Layout(name="waterfall", size=10),
             Layout(name="events", size=8),
             Layout(name="footer", size=3),
         )
 
-        # Body horizontal split: RF Panel, Acoustic Panel, Detection Panel
+        # Sensor panels: two columns for improved readability
         layout["body"].split_row(
             Layout(name="rf_monitor", ratio=1),
             Layout(name="acoustic_monitor", ratio=1),
-            Layout(name="detection_status", ratio=1),
         )
 
         # 1. Header
         paused_tag = " [bold red][PAUSED][/bold red]" if tel.is_paused else ""
         header_text = Text.from_markup(
-            f"[bold cyan]AETHERHOUND[/bold cyan] – [bold white]LIVE DSP WATERFALL[/bold white]{paused_tag} "
+            f"[bold cyan]AETHERHOUND[/bold cyan] â€“ [bold white]LIVE DSP WATERFALL[/bold white]{paused_tag} "
             f"[dim]| Mode: {self.operating_mode} | Signal: {self.signal_type} | "
-            f"Uptime: {tel.uptime_sec:.1f}s | {time.strftime('%Y-%m-%d %H:%M:%S')}[/dim]"
+            f"Uptime: {tel.uptime_sec:.1f}s | FPS: {self.current_fps:.1f} | {time.strftime('%Y-%m-%d %H:%M:%S')}[/dim]"
         )
         layout["header"].update(Panel(header_text, style="blue"))
 
@@ -146,16 +147,11 @@ class LiveMonitorInterface:
         ac_alert_str = "[bold red]SUSPICIOUS[/bold red]" if tel.acoustic_status == "SUSPICIOUS" else "[green]NORMAL[/green]"
         morse_alert_str = "[bold red blink]PATTERN DETECTED (SOS)![/bold red blink]" if tel.morse_status == "PATTERN DETECTED" else "[dim]NO PATTERN[/dim]"
 
-        det_table.add_row("[bold]RF CHANNEL:[/bold]", rf_alert_str)
-        det_table.add_row("[bold]ACOUSTIC BURST:[/bold]", ac_alert_str)
-        det_table.add_row("[bold]MORSE SEQUENCE:[/bold]", morse_alert_str)
-        det_table.add_row("[bold]ML BASELINE:[/bold]", tel.baseline_model_status)
+        det_table.add_row("[bold]RF CHANNEL:[/bold]", rf_alert_str, "[bold]ACOUSTIC:[/bold]", ac_alert_str)
+        det_table.add_row("[bold]MORSE:[/bold]", morse_alert_str, "[bold]ML BASELINE:[/bold]", tel.baseline_model_status)
         if tel.anomaly_score is not None and tel.anomaly_threshold is not None:
-            det_table.add_row("[bold]ML SCORE:[/bold]", f"{tel.anomaly_score:.6f} / {tel.anomaly_threshold:.6f}")
-            det_table.add_row("[bold]ML STATUS:[/bold]", tel.anomaly_status)
-        det_table.add_row("", "")
-        det_table.add_row("[dim]Target Signature:[/dim]", "[dim]SOS (... --- ...)[/dim]")
-        det_table.add_row("[dim]Threat Vector:[/dim]", "[dim]CPU Fan PWM Covert Exfil[/dim]")
+            det_table.add_row("[bold]ML SCORE:[/bold]", f"{tel.anomaly_score:.4f} / {tel.anomaly_threshold:.4f}", "[bold]ML STATUS:[/bold]", tel.anomaly_status)
+        det_table.add_row("[dim]TARGET:[/dim]", "[dim]SOS (... --- ...)[/dim]", "[dim]THREAT:[/dim]", "[dim]CPU Fan PWM[/dim]")
 
         layout["detection_status"].update(
             Panel(det_table, title="[bold magenta]DETECTION STATUS[/bold magenta]", border_style="magenta")
@@ -371,6 +367,8 @@ class LiveMonitorInterface:
                 is_tty = False
 
         start_time = time.time()
+        frame_count = 0
+        fps_window_start = time.perf_counter()
         try:
             with Live(
                 self.build_layout(self.engine.get_telemetry()),
@@ -414,10 +412,23 @@ class LiveMonitorInterface:
                         else:
                             file_index = 0
 
-                    # Update terminal display
+                    # Update terminal display and measure actual render-loop FPS
+                    frame_start = time.perf_counter()
                     tel = self.engine.get_telemetry()
-                    live.update(self.build_layout(tel))
-                    time.sleep(1.0 / self.refresh_rate_hz)
+                    live.update(self.build_layout(tel), refresh=True)
+
+                    frame_count += 1
+                    fps_elapsed = time.perf_counter() - fps_window_start
+                    if fps_elapsed >= 1.0:
+                        self.current_fps = frame_count / fps_elapsed
+                        frame_count = 0
+                        fps_window_start = time.perf_counter()
+
+                    frame_elapsed = time.perf_counter() - frame_start
+                    target_interval = 1.0 / max(1.0, self.refresh_rate_hz)
+                    remaining = target_interval - frame_elapsed
+                    if remaining > 0:
+                        time.sleep(remaining)
 
         finally:
             if is_tty and old_settings:
@@ -434,7 +445,7 @@ if __name__ == "__main__":
     parser.add_argument("--mode", choices=("demo", "file", "hardware"), default="demo")
     parser.add_argument("--signal", choices=("acoustic", "rf"), default="rf")
     parser.add_argument("--input", dest="input_path", help="WAV or NPY evidence file for file mode")
-    parser.add_argument("--refresh", type=float, default=4.0)
+    parser.add_argument("--refresh", type=float, default=30.0)
     parser.add_argument("--seconds", type=float, default=None)
     parser.add_argument("--detector", choices=("numpy_baseline", "pytorch_autoencoder"), default="numpy_baseline")
     parser.add_argument("--model-dir", default="data/models/anomaly")
