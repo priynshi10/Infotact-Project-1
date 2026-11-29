@@ -34,10 +34,18 @@ import {
 } from "lucide-react";
 import {
   fetchMonitoringSnapshot,
+  fetchRFSignals,
+  fetchAcousticSignals,
+  fetchRFWaterfall,
+  fetchAcousticWaterfall,
+  runSyntheticDemo,
   sendMonitoringAction,
+  type AcousticSignalSnapshot,
   type DetectionRecord,
   type MonitoringAction,
   type MonitoringSnapshot,
+  type RFSignalSnapshot,
+  type WaterfallSnapshot,
 } from "./monitoringApi";
 
 interface PlotAuditRecord {
@@ -151,6 +159,147 @@ function summarizeMetrics(metrics: DetectionRecord["metrics"]): string {
     .join(" · ");
 }
 
+function LineChart({
+  title,
+  xValues,
+  yValues,
+  xLabel,
+  yLabel,
+  source,
+  timestamp,
+  color = "#22d3ee",
+  xScale = (value) => value,
+  emptyMessage = "No processed samples available.",
+}: {
+  title: string;
+  xValues: number[];
+  yValues: number[];
+  xLabel: string;
+  yLabel: string;
+  source: string | null;
+  timestamp: string | null;
+  color?: string;
+  xScale?: (value: number) => number;
+  emptyMessage?: string;
+}) {
+  const count = Math.min(xValues.length, yValues.length);
+  const width = 700;
+  const height = 220;
+  const left = 58;
+  const right = 12;
+  const top = 12;
+  const bottom = 34;
+  const chartWidth = width - left - right;
+  const chartHeight = height - top - bottom;
+  const finiteX = xValues.slice(0, count).map(xScale).filter(Number.isFinite);
+  const finiteY = yValues.slice(0, count).filter(Number.isFinite);
+  const hasData = finiteX.length > 1 && finiteY.length > 1;
+  const xMin = hasData ? Math.min(...finiteX) : 0;
+  const xMax = hasData ? Math.max(...finiteX) : 1;
+  const yMin = hasData ? Math.min(...finiteY) : 0;
+  const yMax = hasData ? Math.max(...finiteY) : 1;
+  const yRange = yMax - yMin || 1;
+  const xRange = xMax - xMin || 1;
+  const points = hasData
+    ? xValues.slice(0, count).map((x, index) => {
+        const scaledX = xScale(x);
+        const y = yValues[index];
+        const px = left + ((scaledX - xMin) / xRange) * chartWidth;
+        const py = top + (1 - (y - yMin) / yRange) * chartHeight;
+        return `${px},${py}`;
+      }).join(" ")
+    : "";
+
+  return (
+    <div className="bg-slate-900/80 border border-slate-800 rounded-lg p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <h3 className="text-xs font-bold text-slate-200">{title}</h3>
+        <div className="text-[10px] text-slate-500">
+          {source ?? "SOURCE N/A"} · {timestamp ? formatMonitoringTimestamp(timestamp) : "NO UPDATE"}
+        </div>
+      </div>
+      {hasData ? (
+        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-52" role="img" aria-label={title}>
+          <line x1={left} y1={top + chartHeight} x2={left + chartWidth} y2={top + chartHeight} stroke="#334155" />
+          <line x1={left} y1={top} x2={left} y2={top + chartHeight} stroke="#334155" />
+          <polyline points={points} fill="none" stroke={color} strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+          <text x={left} y={height - 6} fill="#94a3b8" fontSize="10">{xLabel}</text>
+          <text x="8" y="18" fill="#94a3b8" fontSize="10">{yLabel}</text>
+          <text x={left + chartWidth - 80} y={top + 12} fill={color} fontSize="10">
+            {Number.isFinite(yMax) ? yMax.toLocaleString(undefined, { maximumFractionDigits: 2 }) : ""}
+          </text>
+        </svg>
+      ) : (
+        <div className="h-52 flex items-center justify-center border border-dashed border-slate-800 rounded text-xs text-slate-500">
+          {emptyMessage}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WaterfallChart({
+  snapshot,
+  title,
+  xLabel,
+}: {
+  snapshot: WaterfallSnapshot | null;
+  title: string;
+  xLabel: string;
+}) {
+  const width = 700;
+  const height = 220;
+  if (!snapshot?.available || snapshot.rows.length === 0) {
+    return (
+      <div className="bg-slate-900/80 border border-slate-800 rounded-lg p-3">
+        <h3 className="text-xs font-bold text-slate-200 mb-2">{title}</h3>
+        <div className="h-52 flex items-center justify-center border border-dashed border-slate-800 rounded text-xs text-slate-500">
+          No processed waterfall history available.
+        </div>
+      </div>
+    );
+  }
+  const rows = snapshot.rows.slice(-64);
+  const allValues = rows.flat();
+  const finiteValues = allValues.filter(
+    (value): value is number => typeof value === "number" && Number.isFinite(value),
+  );
+  const min = finiteValues.length ? Math.min(...finiteValues) : 0;
+  const max = finiteValues.length ? Math.max(...finiteValues) : 1;
+  const range = max - min || 1;
+  const cellWidth = width / Math.max(1, rows[0]?.length ?? 1);
+  const cellHeight = height / rows.length;
+
+  return (
+    <div className="bg-slate-900/80 border border-slate-800 rounded-lg p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <h3 className="text-xs font-bold text-slate-200">{title}</h3>
+        <div className="text-[10px] text-slate-500">{snapshot.timestamp ? formatMonitoringTimestamp(snapshot.timestamp) : "NO UPDATE"}</div>
+      </div>
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-52" role="img" aria-label={title}>
+        {rows.map((row, rowIndex) =>
+          row.map((value, binIndex) => {
+            const normalized = (value - min) / range;
+            const hue = 235 - normalized * 195;
+            const lightness = 18 + normalized * 46;
+            return (
+              <rect
+                key={`${rowIndex}-${binIndex}`}
+                x={binIndex * cellWidth}
+                y={rowIndex * cellHeight}
+                width={Math.ceil(cellWidth)}
+                height={Math.ceil(cellHeight)}
+                fill={`hsl(${hue} 90% ${lightness}%)`}
+              />
+            );
+          }),
+        )}
+        <text x="0" y={height - 4} fill="#94a3b8" fontSize="10">{xLabel}</text>
+      </svg>
+    </div>
+  );
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<"terminal" | "telemetry" | "evidence" | "events" | "docs">("terminal");
   const [monitoringSnapshot, setMonitoringSnapshot] = useState<MonitoringSnapshot | null>(null);
@@ -164,6 +313,12 @@ export default function App() {
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
   const [evidenceFilter, setEvidenceFilter] = useState<"all" | "rf" | "acoustic" | "rpm">("all");
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
+  const [rfSignals, setRfSignals] = useState<RFSignalSnapshot | null>(null);
+  const [acousticSignals, setAcousticSignals] = useState<AcousticSignalSnapshot | null>(null);
+  const [rfWaterfall, setRfWaterfall] = useState<WaterfallSnapshot | null>(null);
+  const [acousticWaterfall, setAcousticWaterfall] = useState<WaterfallSnapshot | null>(null);
+  const [signalError, setSignalError] = useState<string | null>(null);
+  const [demoResult, setDemoResult] = useState<Record<string, unknown> | null>(null);
 
   const loadAuditReport = () => {
     const bust = Date.now();
@@ -220,6 +375,37 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    const pollSignals = async () => {
+      try {
+        const [rf, acoustic, rfFall, acousticFall] = await Promise.all([
+          fetchRFSignals(),
+          fetchAcousticSignals(),
+          fetchRFWaterfall(),
+          fetchAcousticWaterfall(),
+        ]);
+        if (active) {
+          setRfSignals(rf);
+          setAcousticSignals(acoustic);
+          setRfWaterfall(rfFall);
+          setAcousticWaterfall(acousticFall);
+          setSignalError(null);
+        }
+      } catch (error) {
+        if (active) {
+          setSignalError(error instanceof Error ? error.message : "Signal API unavailable");
+        }
+      }
+    };
+    void pollSignals();
+    const timer = window.setInterval(() => void pollSignals(), 1000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
   const performMonitoringAction = async (action: MonitoringAction) => {
     setControlPending(true);
     setControlError(null);
@@ -230,6 +416,20 @@ export default function App() {
       setControlError(null);
     } catch (error) {
       setControlError(error instanceof Error ? error.message : "Monitoring command failed");
+    } finally {
+      setControlPending(false);
+    }
+  };
+
+  const performSyntheticDemo = async () => {
+    setControlPending(true);
+    setControlError(null);
+    try {
+      const response = await runSyntheticDemo();
+      setDemoResult(response.result);
+      setMonitoringSnapshot(response.snapshot);
+    } catch (error) {
+      setControlError(error instanceof Error ? error.message : "Synthetic demo failed");
     } finally {
       setControlPending(false);
     }
@@ -327,6 +527,14 @@ export default function App() {
             >
               <Square className="w-4 h-4" />
             </button>
+            <button
+              onClick={() => void performSyntheticDemo()}
+              disabled={controlPending}
+              title="Run controlled synthetic RF/acoustic detection demo"
+              className="px-2 py-1.5 rounded text-[10px] font-bold text-cyan-300 hover:bg-cyan-950 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              RUN SYNTHETIC DEMO
+            </button>
           </div>
         </div>
       </header>
@@ -410,9 +618,19 @@ export default function App() {
             Monitoring API unavailable: {monitoringError}. Start it with <code>python -m aetherhound.api</code>; live values remain unavailable until it responds.
           </div>
         )}
+        {signalError && (
+          <div className="mx-auto mb-4 max-w-6xl rounded border border-amber-800 bg-amber-950/40 px-3 py-2 text-xs text-amber-200" role="status">
+            Signal API unavailable: {signalError}. No synthetic or live values are being fabricated.
+          </div>
+        )}
         {controlError && (
           <div className="mx-auto mb-4 max-w-6xl rounded border border-rose-800 bg-rose-950/40 px-3 py-2 text-xs text-rose-200" role="alert">
             Monitoring command failed: {controlError}
+          </div>
+        )}
+        {demoResult && (
+          <div className="mx-auto mb-4 max-w-6xl rounded border border-cyan-800 bg-cyan-950/40 px-3 py-2 text-xs text-cyan-200" role="status">
+            Synthetic demonstration: RF alert events {String(demoResult.rf_alert_events ?? 0)} · Acoustic alert events {String(demoResult.acoustic_alert_events ?? 0)} · Morse detected {String(demoResult.morse_detected ?? false)}
           </div>
         )}
         {/* TAB 1: TERMINAL MONITOR (Rich ANSI Mirror) */}
@@ -439,6 +657,9 @@ export default function App() {
                   <div className="text-[11px] text-slate-400 mt-0.5">
                     Backend: {monitoringSnapshot ? "CONNECTED" : monitoringError ? "UNAVAILABLE" : "CONNECTING"} |{" "}
                     Engine: {monitoringStatus} | Poll interval: 2s | Evidence Audit: {overallAuditStatus}
+                  </div>
+                  <div className="text-[10px] text-slate-500 mt-1">
+                    Session: {monitoringSnapshot?.session_id ?? "N/A"} · Acquisition: {monitoringSnapshot?.acquisition_state ?? "N/A"} · DSP: {monitoringSnapshot?.dsp_state ?? "N/A"} · Detection: {monitoringSnapshot?.detection_state ?? "N/A"} · Session events: {monitoringSnapshot?.current_session_event_count ?? 0}
                   </div>
                 </div>
 
@@ -626,6 +847,78 @@ export default function App() {
         {/* TAB 2: SENSORS & DSP TELEMETRY */}
         {activeTab === "telemetry" && (
           <div className="space-y-6 max-w-5xl mx-auto">
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+              <LineChart
+                title="RF Live Spectrum"
+                xValues={rfSignals?.frequencies_hz ?? []}
+                yValues={rfSignals?.spectrum_db ?? []}
+                xLabel="Frequency (Hz)"
+                yLabel="Power (dB)"
+                source={rfSignals?.source_type ?? null}
+                timestamp={rfSignals?.timestamp ?? null}
+                color="#22d3ee"
+              />
+              <WaterfallChart snapshot={rfWaterfall} title="RF Rolling Waterfall" xLabel="Frequency (Hz)" />
+              <LineChart
+                title="Acoustic Live Waveform"
+                xValues={acousticSignals?.waveform_times_sec ?? []}
+                yValues={acousticSignals?.waveform ?? []}
+                xLabel="Time (seconds)"
+                yLabel="Amplitude"
+                source={acousticSignals?.source_type ?? null}
+                timestamp={acousticSignals?.timestamp ?? null}
+                color="#34d399"
+              />
+              <LineChart
+                title="Acoustic Envelope"
+                xValues={acousticSignals?.waveform_times_sec ?? []}
+                yValues={acousticSignals?.envelope ?? []}
+                xLabel="Time (seconds)"
+                yLabel="Envelope amplitude"
+                source={acousticSignals?.source_type ?? null}
+                timestamp={acousticSignals?.timestamp ?? null}
+                color="#c084fc"
+              />
+              <LineChart
+                title="Acoustic Frequency Spectrum"
+                xValues={acousticSignals?.frequencies_hz ?? []}
+                yValues={acousticSignals?.spectrum_db ?? []}
+                xLabel="Frequency (Hz)"
+                yLabel="Magnitude (dB)"
+                source={acousticSignals?.source_type ?? null}
+                timestamp={acousticSignals?.timestamp ?? null}
+                color="#f59e0b"
+              />
+              <WaterfallChart snapshot={acousticWaterfall} title="Acoustic Rolling Waterfall" xLabel="Frequency (Hz)" />
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="bg-slate-900/80 border border-cyan-900/60 rounded-lg p-4">
+                <h3 className="text-xs font-bold text-cyan-400 mb-3">Live RF Processing Metrics</h3>
+                <div className="grid grid-cols-2 gap-2 text-[11px]">
+                  <span className="text-slate-400">Center frequency</span><span>{rfSignals?.center_freq_hz == null ? "N/A" : `${formatNumber(rfSignals.center_freq_hz / 1e6, 3)} MHz`}</span>
+                  <span className="text-slate-400">Sample rate</span><span>{rfSignals?.sample_rate_hz == null ? "N/A" : `${formatNumber(rfSignals.sample_rate_hz / 1e6, 3)} Msps`}</span>
+                  <span className="text-slate-400">Peak frequency</span><span>{rfSignals?.max_peak_freq_hz == null ? "N/A" : `${formatNumber(rfSignals.max_peak_freq_hz / 1e6, 3)} MHz`}</span>
+                  <span className="text-slate-400">Peak power</span><span>{formatNumber(rfSignals?.max_peak_power_db)} dB</span>
+                  <span className="text-slate-400">Noise floor</span><span>{formatNumber(rfSignals?.noise_floor_db)} dB</span>
+                  <span className="text-slate-400">Window</span><span>{rfSignals?.window_id ?? "N/A"}</span>
+                  <span className="text-slate-400">Source</span><span>{rfSignals?.source_type ?? "N/A"}</span>
+                  <span className="text-slate-400">Last update</span><span>{formatMonitoringTimestamp(rfSignals?.timestamp)}</span>
+                </div>
+              </div>
+              <div className="bg-slate-900/80 border border-emerald-900/60 rounded-lg p-4">
+                <h3 className="text-xs font-bold text-emerald-400 mb-3">Live Acoustic Processing Metrics</h3>
+                <div className="grid grid-cols-2 gap-2 text-[11px]">
+                  <span className="text-slate-400">Sample rate</span><span>{acousticSignals?.sample_rate_hz == null ? "N/A" : `${formatNumber(acousticSignals.sample_rate_hz, 0)} Hz`}</span>
+                  <span className="text-slate-400">RMS energy</span><span>{formatNumber(acousticSignals?.features?.rms_energy, 5)}</span>
+                  <span className="text-slate-400">Dominant frequency</span><span>{formatNumber(acousticSignals?.features?.dominant_frequency_hz)} Hz</span>
+                  <span className="text-slate-400">Spectral centroid</span><span>{formatNumber(acousticSignals?.features?.spectral_centroid_hz)} Hz</span>
+                  <span className="text-slate-400">Chunk size</span><span>{acousticSignals?.available ? acousticSignals.waveform.length : "N/A"} frames</span>
+                  <span className="text-slate-400">Chunk</span><span>{acousticSignals?.chunk_id ?? "N/A"}</span>
+                  <span className="text-slate-400">Source</span><span>{acousticSignals?.source_type ?? "N/A"}</span>
+                  <span className="text-slate-400">Last update</span><span>{formatMonitoringTimestamp(acousticSignals?.timestamp)}</span>
+                </div>
+              </div>
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="bg-slate-900/80 border border-slate-800 rounded-lg p-4 space-y-3">
                 <div className="flex items-center gap-2 text-cyan-400 font-bold">

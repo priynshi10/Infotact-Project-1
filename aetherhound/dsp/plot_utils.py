@@ -119,7 +119,7 @@ def save_rf_spectrum_plot(
     # 1. Save raw IQ array if supplied
     raw_dir = os.path.join(data_root, "rf", "raw")
     os.makedirs(raw_dir, exist_ok=True)
-    raw_path = os.path.join(raw_dir, f"{base_name}_iq.npy")
+    raw_path = os.path.join(raw_dir, f"{cap_id}.npy")
 
     if raw_iq_samples is not None:
         np.save(raw_path, raw_iq_samples)
@@ -214,7 +214,7 @@ def save_rf_spectrum_plot(
 
     meta_dir = os.path.join(data_root, "rf", "metadata")
     os.makedirs(meta_dir, exist_ok=True)
-    save_provenance_metadata(meta, os.path.join(meta_dir, f"{base_name}.json"))
+    save_provenance_metadata(meta, os.path.join(meta_dir, f"{cap_id}.json"))
 
     return output_path, meta
 
@@ -333,7 +333,7 @@ def save_acoustic_waveform_plot(
 
     meta_dir = os.path.join(data_root, "acoustic", "metadata")
     os.makedirs(meta_dir, exist_ok=True)
-    save_provenance_metadata(meta, os.path.join(meta_dir, f"{base_name}.json"))
+    save_provenance_metadata(meta, os.path.join(meta_dir, f"{cap_id}.json"))
 
     return output_path, meta
 
@@ -377,7 +377,7 @@ def save_fan_rpm_plot(
     # Save CSV timeline
     csv_dir = os.path.join(data_root, "mock_fan", "rpm")
     os.makedirs(csv_dir, exist_ok=True)
-    csv_path = os.path.join(csv_dir, f"{base_name}_timeline.csv")
+    csv_path = os.path.join(csv_dir, f"{cap_id}_timeline.csv")
     with open(csv_path, "w", encoding="utf-8") as f:
         f.write("time_sec,simulated_rpm,is_pulse\n")
         for t, r, p in zip(times_sec, rpms, pulse_states):
@@ -468,6 +468,6 @@ def save_fan_rpm_plot(
 
     meta_dir = os.path.join(data_root, "mock_fan", "metadata")
     os.makedirs(meta_dir, exist_ok=True)
-    save_provenance_metadata(meta, os.path.join(meta_dir, f"{base_name}.json"))
+    save_provenance_metadata(meta, os.path.join(meta_dir, f"{cap_id}.json"))
 
     return output_path, meta

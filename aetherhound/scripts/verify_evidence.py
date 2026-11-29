@@ -228,11 +228,26 @@ def resolve_evidence_path(
                         if os.path.exists(candidate):
                             return os.path.abspath(candidate), True, f"{method_tag}_STRIPPED_PKG"
 
+    # Prefer the data directory belonging to the metadata being validated.
+    # This prevents historical aetherhound/data captures from resolving
+    # to newer project-level data captures with identical filenames.
+    metadata_data_root = (
+        os.path.dirname(os.path.dirname(os.path.abspath(meta_dir)))
+        if meta_dir else None
+    )
+
     # 3. Cross-machine / cross-OS anchored structural suffix resolution
     #    (e.g. 'P:/project/aetherhound/data/rf/raw/cap.npy' -> 'data/rf/raw/cap.npy' under project root)
     suffixes = _extract_structural_suffixes(norm_posix)
     for suf in suffixes:
         suf_parts = suf.split("/")
+
+        if metadata_data_root and suf_parts[0].lower() == "data" and len(suf_parts) > 1:
+            candidate = os.path.normpath(os.path.join(metadata_data_root, *suf_parts[1:]))
+            if os.path.exists(candidate):
+                prefix = "WINDOWS_TO_LOCAL" if is_win_abs else ("LINUX_TO_LOCAL" if is_posix_abs else "ANCHORED_SUFFIX")
+                return os.path.abspath(candidate), True, f"{prefix}:METADATA_DATA_ROOT"
+
         for root_dir, method_tag in anchor_roots:
             candidate = os.path.normpath(os.path.join(root_dir, *suf_parts))
             if os.path.exists(candidate):
@@ -822,19 +837,21 @@ def validate_metadata_file(meta_path: str, base_dir: str, data_dir: str) -> Evid
                     arr_hash = compute_array_sha256(arr)
                     file_hash = compute_file_sha256(raw_path)
                     if hash_format_valid:
-                        if rec_hash == file_hash:
+                        if rec_hash == arr_hash:
+                            hash_verified = True
+                            computed_hash = arr_hash
+                            sha_status = "MATCH"
+                        elif rec_hash == file_hash:
                             hash_verified = True
                             computed_hash = file_hash
                             sha_status = "MATCH"
-                        elif rec_hash == arr_hash:
-                            hash_verified = True
-                            computed_hash = arr_hash
-                            sha_status = "MATCH"
                         else:
-                            computed_hash = arr_hash
+                            computed_hash = file_hash
                             sha_status = "MISMATCH"
                             failures.append(
-                                f"SHA-256 MISMATCH for {os.path.basename(raw_path)}: expected={rec_hash[:12]}..., actual={arr_hash[:12]}..."
+                                f"SHA-256 MISMATCH for {os.path.basename(raw_path)}: "
+                                f"expected={rec_hash[:12]}..., "
+                                f"array={arr_hash[:12]}..., file={file_hash[:12]}..."
                             )
                             file_integrity_ok = False
                     else:
@@ -1150,7 +1167,15 @@ def run_full_audit(
                 if adj_real not in processed_meta_real:
                     processed_meta_real.add(adj_real)
                     rec = validate_metadata_file(adj_json, resolved_base, resolved_data)
-                    records.append(rec)
+
+                    duplicate_capture = any(
+                        existing.capture_id == rec.capture_id
+                        and existing.recorded_sha256 == rec.recorded_sha256
+                        for existing in records
+                    )
+
+                    if not duplicate_capture:
+                        records.append(rec)
             else:
                 records.append(
                     EvidenceValidationRecord(
