@@ -1,4 +1,4 @@
-export type SourceType = "LIVE_HARDWARE" | "RECORDED_HARDWARE" | "SYNTHETIC_SIMULATION" | "VIRTUAL_SDR";
+﻿export type SourceType = "LIVE_HARDWARE" | "RECORDED_HARDWARE" | "SYNTHETIC_SIMULATION" | "VIRTUAL_SDR";
 
 export interface DetectionRecord {
   event_id: string;
@@ -46,6 +46,12 @@ export interface MonitoringSnapshot {
   };
   rf: SensorSnapshot;
   acoustic: SensorSnapshot;
+  anomaly: {
+    model_status: string;
+    score: number | null;
+    threshold: number | null;
+    status: string;
+  };
   summary: {
     total_detections: number;
     active_alerts: number;
@@ -166,6 +172,11 @@ function parseSnapshot(value: unknown): MonitoringSnapshot {
     !isRecord(value.monitoring) ||
     !isSensorSnapshot(value.rf) ||
     !isSensorSnapshot(value.acoustic) ||
+    !isRecord(value.anomaly) ||
+    typeof value.anomaly.model_status !== "string" ||
+    !isNullableNumber(value.anomaly.score) ||
+    !isNullableNumber(value.anomaly.threshold) ||
+    typeof value.anomaly.status !== "string" ||
     !isRecord(value.summary) ||
     !Array.isArray(value.detections) ||
     typeof value.schema_version !== "number" ||
@@ -256,3 +267,4 @@ export async function runSyntheticDemo(): Promise<{ result: Record<string, unkno
     snapshot: parseSnapshot(payload.snapshot),
   };
 }
+

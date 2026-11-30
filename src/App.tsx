@@ -156,7 +156,7 @@ function summarizeMetrics(metrics: DetectionRecord["metrics"]): string {
   if (!entries.length) return "N/A";
   return entries
     .map(([key, value]) => `${key.replaceAll("_", " ")}: ${typeof value === "number" ? value.toLocaleString(undefined, { maximumFractionDigits: 4 }) : value}`)
-    .join(" · ");
+    .join(" Â· ");
 }
 
 function LineChart({
@@ -215,7 +215,7 @@ function LineChart({
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <h3 className="text-xs font-bold text-slate-200">{title}</h3>
         <div className="text-[10px] text-slate-500">
-          {source ?? "SOURCE N/A"} · {timestamp ? formatMonitoringTimestamp(timestamp) : "NO UPDATE"}
+          {source ?? "SOURCE N/A"} Â· {timestamp ? formatMonitoringTimestamp(timestamp) : "NO UPDATE"}
         </div>
       </div>
       {hasData ? (
@@ -319,6 +319,10 @@ export default function App() {
   const [acousticWaterfall, setAcousticWaterfall] = useState<WaterfallSnapshot | null>(null);
   const [signalError, setSignalError] = useState<string | null>(null);
   const [demoResult, setDemoResult] = useState<Record<string, unknown> | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState(false);
+  const [audioContext, setAudioContext] = useState<AudioContext | null>(null);
+  const [lastAudioAlertStatus, setLastAudioAlertStatus] = useState("");
+
 
   const loadAuditReport = () => {
     const bust = Date.now();
@@ -406,6 +410,43 @@ export default function App() {
     };
   }, []);
 
+  // AUDIO ALERT EFFECT
+  useEffect(() => {
+    const status = monitoringSnapshot?.anomaly.status ?? "NOT EVALUATED";
+
+    if (status !== "ANOMALY") {
+      setLastAudioAlertStatus(status);
+      return;
+    }
+
+    if (
+      soundEnabled &&
+      audioContext &&
+      lastAudioAlertStatus !== "ANOMALY"
+    ) {
+      try {
+        const oscillator = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+
+        oscillator.type = "sine";
+        oscillator.frequency.setValueAtTime(880, audioContext.currentTime);
+
+        gain.gain.setValueAtTime(0.0001, audioContext.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.25, audioContext.currentTime + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, audioContext.currentTime + 0.45);
+
+        oscillator.connect(gain);
+        gain.connect(audioContext.destination);
+
+        oscillator.start();
+        oscillator.stop(audioContext.currentTime + 0.5);
+      } catch (error) {
+        console.error("ML audio alert failed:", error);
+      }
+    }
+
+    setLastAudioAlertStatus(status);
+  }, [monitoringSnapshot?.anomaly.status, soundEnabled, audioContext, lastAudioAlertStatus]);
   const performMonitoringAction = async (action: MonitoringAction) => {
     setControlPending(true);
     setControlError(null);
@@ -498,6 +539,34 @@ export default function App() {
             </span>
           </div>
 
+          <button
+            onClick={async () => {
+              try {
+                if (soundEnabled) {
+                  await audioContext?.close();
+                  setAudioContext(null);
+                  setSoundEnabled(false);
+                  return;
+                }
+
+                const context = new window.AudioContext();
+                await context.resume();
+                setAudioContext(context);
+                setLastAudioAlertStatus("");
+                setSoundEnabled(true);
+              } catch (error) {
+                console.error("Could not enable browser audio:", error);
+              }
+            }}
+            className={`px-2 py-1.5 rounded border text-[10px] font-bold ${
+              soundEnabled
+                ? "border-emerald-600 bg-emerald-950 text-emerald-300"
+                : "border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800"
+            }`}
+            title="Enable or disable browser ML anomaly sound alerts"
+          >
+            {soundEnabled ? "SOUND ON" : "ENABLE SOUND"}
+          </button>
           <div className="flex items-center gap-1 bg-slate-900 p-1 rounded border border-slate-800">
             <button
               onClick={() => void performMonitoringAction(isPaused ? "resume" : "start")}
@@ -630,7 +699,7 @@ export default function App() {
         )}
         {demoResult && (
           <div className="mx-auto mb-4 max-w-6xl rounded border border-cyan-800 bg-cyan-950/40 px-3 py-2 text-xs text-cyan-200" role="status">
-            Synthetic demonstration: RF alert events {String(demoResult.rf_alert_events ?? 0)} · Acoustic alert events {String(demoResult.acoustic_alert_events ?? 0)} · Morse detected {String(demoResult.morse_detected ?? false)}
+            Synthetic demonstration: RF alert events {String(demoResult.rf_alert_events ?? 0)} Â· Acoustic alert events {String(demoResult.acoustic_alert_events ?? 0)} Â· Morse detected {String(demoResult.morse_detected ?? false)}
           </div>
         )}
         {/* TAB 1: TERMINAL MONITOR (Rich ANSI Mirror) */}
@@ -651,7 +720,7 @@ export default function App() {
 
               <div className="p-4 bg-slate-950 text-slate-200 space-y-4">
                 <div className="border border-cyan-800/60 bg-cyan-950/20 p-2.5 rounded text-center">
-                  <span className="text-cyan-400 font-bold tracking-wider">AETHERHOUND</span> –{" "}
+                  <span className="text-cyan-400 font-bold tracking-wider">AETHERHOUND</span> â€“{" "}
                   <span className="text-white font-semibold">AIR-GAPPED RF & ACOUSTIC MONITORING</span>
                   {isPaused && <span className="ml-2 text-rose-400 font-bold">[PAUSED]</span>}
                   <div className="text-[11px] text-slate-400 mt-0.5">
@@ -659,7 +728,7 @@ export default function App() {
                     Engine: {monitoringStatus} | Poll interval: 2s | Evidence Audit: {overallAuditStatus}
                   </div>
                   <div className="text-[10px] text-slate-500 mt-1">
-                    Session: {monitoringSnapshot?.session_id ?? "N/A"} · Acquisition: {monitoringSnapshot?.acquisition_state ?? "N/A"} · DSP: {monitoringSnapshot?.dsp_state ?? "N/A"} · Detection: {monitoringSnapshot?.detection_state ?? "N/A"} · Session events: {monitoringSnapshot?.current_session_event_count ?? 0}
+                    Session: {monitoringSnapshot?.session_id ?? "N/A"} Â· Acquisition: {monitoringSnapshot?.acquisition_state ?? "N/A"} Â· DSP: {monitoringSnapshot?.dsp_state ?? "N/A"} Â· Detection: {monitoringSnapshot?.detection_state ?? "N/A"} Â· Session events: {monitoringSnapshot?.current_session_event_count ?? 0}
                   </div>
                 </div>
 
@@ -707,7 +776,7 @@ export default function App() {
                       </div>
                       <div className="flex justify-between">
                         <span className="text-slate-400">Last recorded alert deviation:</span>
-                        <span className="text-rose-400 font-bold">{formatNumber(getNumericMetric(latestRfDetection, "deviation_db"))} dB / {formatNumber(getNumericMetric(latestRfDetection, "sigma_deviation"))} σ</span>
+                        <span className="text-rose-400 font-bold">{formatNumber(getNumericMetric(latestRfDetection, "deviation_db"))} dB / {formatNumber(getNumericMetric(latestRfDetection, "sigma_deviation"))} Ïƒ</span>
                       </div>
                       <div className="flex justify-between">
                         <span className="text-slate-400">DSP Latency:</span>
@@ -768,6 +837,54 @@ export default function App() {
                     </div>
                   </div>
 
+                  {/* ML ANOMALY DETECTION */}
+                  <div className={`border rounded p-3 space-y-2 ${
+                    monitoringSnapshot?.anomaly.status === "ANOMALY"
+                      ? "border-rose-500 bg-rose-950/30 animate-pulse"
+                      : "border-violet-900/60 bg-slate-900/60"
+                  }`}>
+                    <div className="text-violet-400 font-bold pb-1 border-b border-slate-800 flex items-center justify-between">
+                      <span>ML ANOMALY DETECTION</span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-violet-950 text-violet-300 border border-violet-800">
+                        {monitoringSnapshot?.anomaly.model_status ?? "N/A"}
+                      </span>
+                    </div>
+                    {monitoringSnapshot?.anomaly.status === "ANOMALY" && (
+                      <div role="alert" className="rounded border border-rose-500 bg-rose-950/60 p-2 text-rose-300 font-bold text-center animate-pulse">
+                        ⚠ ML ANOMALY DETECTED — INVESTIGATE
+                      </div>
+                    )}
+                    <div className="space-y-2 text-[11px]">
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">Detection Status:</span>
+                        <span className={`font-bold ${
+                          monitoringSnapshot?.anomaly.status === "ANOMALY"
+                            ? "text-rose-400"
+                            : monitoringSnapshot?.anomaly.status === "NORMAL"
+                              ? "text-emerald-400"
+                              : "text-amber-400"
+                        }`}>
+                          {monitoringSnapshot?.anomaly.status ?? "N/A"}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">Anomaly Score:</span>
+                        <span className="text-cyan-300 font-bold">
+                          {monitoringSnapshot?.anomaly.score == null
+                            ? "N/A"
+                            : formatNumber(monitoringSnapshot.anomaly.score, 5)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">Detection Threshold:</span>
+                        <span className="text-slate-100 font-bold">
+                          {monitoringSnapshot?.anomaly.threshold == null
+                            ? "N/A"
+                            : formatNumber(monitoringSnapshot.anomaly.threshold, 5)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
                   {/* DETECTION STATUS PANEL */}
                   <div className="border border-purple-900/60 bg-slate-900/60 rounded p-3 space-y-2">
                     <div className="text-purple-400 font-bold pb-1 border-b border-slate-800 flex items-center justify-between">
@@ -932,7 +1049,7 @@ export default function App() {
                   </div>
                   <div className="flex justify-between py-1 border-b border-slate-800/60">
                     <span className="text-slate-400">Hardware Tuning Range:</span>
-                    <span className="text-slate-200">24.0 MHz – 1,766.0 MHz</span>
+                    <span className="text-slate-200">24.0 MHz â€“ 1,766.0 MHz</span>
                   </div>
                   <div className="flex justify-between py-1 border-b border-slate-800/60">
                     <span className="text-slate-400">Target Center Freq:</span>
@@ -948,7 +1065,7 @@ export default function App() {
                   </div>
                   <div className="flex justify-between py-1 border-b border-slate-800/60">
                     <span className="text-slate-400">Noise Floor Estimation:</span>
-                    <span className="text-amber-400 font-semibold">Median Absolute Deviation (MAD: 4.5 σ)</span>
+                    <span className="text-amber-400 font-semibold">Median Absolute Deviation (MAD: 4.5 Ïƒ)</span>
                   </div>
                   <div className="flex justify-between py-1">
                     <span className="text-slate-400">Thread Buffer:</span>
@@ -981,7 +1098,7 @@ export default function App() {
                   </div>
                   <div className="flex justify-between py-1 border-b border-slate-800/60">
                     <span className="text-slate-400">Bandpass Filter:</span>
-                    <span className="text-slate-200">50 Hz – 8,000 Hz Butterworth Bandpass</span>
+                    <span className="text-slate-200">50 Hz â€“ 8,000 Hz Butterworth Bandpass</span>
                   </div>
                   <div className="flex justify-between py-1 border-b border-slate-800/60">
                     <span className="text-slate-400">Envelope Detection:</span>
@@ -1708,23 +1825,25 @@ export default function App() {
       <footer className="border-t border-slate-800 bg-slate-900/90 px-4 py-2 text-[11px] text-slate-500 flex flex-wrap justify-between items-center gap-2">
         <div className="flex items-center gap-3">
           <span>Python 3.11</span>
-          <span>•</span>
+          <span>â€¢</span>
           <span>NumPy 1.26.4</span>
-          <span>•</span>
+          <span>â€¢</span>
           <span>SciPy 1.10.1</span>
-          <span>•</span>
+          <span>â€¢</span>
           <span>PyRTLSDR 0.2.93</span>
-          <span>•</span>
+          <span>â€¢</span>
           <span>PyAudio 0.2.14</span>
-          <span>•</span>
+          <span>â€¢</span>
           <span>Rich 15.0</span>
         </div>
         <div className="text-slate-400 flex items-center gap-2">
           <span>AetherHound Week 1 SIGINT Audit</span>
-          <span>•</span>
+          <span>â€¢</span>
           <span className="text-cyan-400">Cryptographic Provenance Binding Active</span>
         </div>
       </footer>
     </div>
   );
 }
+
+
