@@ -1,3 +1,4 @@
+import datetime as _dt
 """
 AetherHound Real-Time Core Engine
 Coordinates concurrent RF and Acoustic hardware acquisition, independent DSP pipelines,
@@ -113,7 +114,7 @@ class RealtimeEngine:
         # Optional trained acoustic anomaly model
         self.autoencoder_detector = None
         self._autoencoder_last_status = "NOT EVALUATED"
-        model_dir = Path(self.data_dir) / "models" / "anomaly"
+        model_dir = Path(os.environ.get("AETHERHOUND_AUTOENCODER_MODEL_DIR", str(Path(self.data_dir) / "models" / "anomaly")))
         try:
             if (model_dir / "pytorch_autoencoder.pt").is_file():
                 self.autoencoder_detector = PyTorchAutoencoderDetector.load(str(model_dir))
@@ -375,7 +376,7 @@ class RealtimeEngine:
                 samples = resample_poly(samples, target_rate // divisor, source_rate // divisor)
 
             features = extract_numeric_features(samples, target_rate)
-            timestamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            timestamp = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
             prediction = detector.predict(
                 features, source_id="ACOUSTIC-AE", timestamp=timestamp,
                 signal_type="ACOUSTIC", input_mode=input_mode,
@@ -392,13 +393,22 @@ class RealtimeEngine:
                 event = {
                     "timestamp": timestamp,
                     "sensor": "ACOUSTIC-AE",
+                    "sensor_id": "ACOUSTIC-AE",
                     "event": "Autoencoder Acoustic Anomaly",
+                    "event_type": "Autoencoder Acoustic Anomaly",
+                    "status": "ANOMALY",
+                    "result": "ANOMALY",
                     "evidence": f"Reconstruction score {prediction['anomaly_score']:.6f} >= threshold {prediction['threshold']:.6f}",
                     "anomaly_score": prediction["anomaly_score"],
                     "threshold": prediction["threshold"],
                     "signal_type": "ACOUSTIC",
                     "input_mode": input_mode,
                     "detector_type": prediction["detector_type"],
+                    "source_type": (
+                        "SYNTHETIC_SIMULATION" if input_mode == "synthetic"
+                        else "LIVE_HARDWARE" if input_mode == "hardware"
+                        else "RECORDED_HARDWARE"
+                    ),
                 }
                 self._recent_events_deque.append(event)
                 self._write_jsonl("anomaly_events.jsonl", event)

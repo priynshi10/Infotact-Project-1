@@ -33,7 +33,8 @@ def extract_numeric_features(samples: np.ndarray, sample_rate_hz: float) -> np.n
     peak = float(np.max(np.abs(values)))
     crest = float(peak / rms) if rms > 1e-12 else 0.0
     n = min(len(values), 8192)
-    frame = np.abs(values[:n]).astype(np.float64)
+    frame = values[:n].astype(np.float64)
+    frame = frame - np.mean(frame)
     spectrum = np.abs(np.fft.rfft(frame * np.hanning(n)))
     freqs = np.fft.rfftfreq(n, d=1.0 / sample_rate_hz)
     power = np.square(spectrum)
@@ -242,7 +243,8 @@ def train_numpy_baseline(
     return detector, summary
 
 
-PYTORCH_MODEL_VERSION = "aetherhound-pytorch-autoencoder-v1"
+PYTORCH_MODEL_VERSION = "aetherhound-pytorch-autoencoder-v2"
+FEATURE_EXTRACTOR_VERSION = "centered-window-spectrum-v2"
 
 
 class PyTorchAutoencoderDetector:
@@ -293,7 +295,12 @@ class PyTorchAutoencoderDetector:
 
         return torch, Autoencoder
 
-    def train(self, normal_features: np.ndarray) -> "PyTorchAutoencoderDetector":
+    def train(
+        self,
+        normal_features: np.ndarray,
+        validation_features: Optional[np.ndarray] = None,
+    ) -> "PyTorchAutoencoderDetector":
+        """Train on normal rows; optionally use a separate chronological validation set."""
         torch, Autoencoder = self._torch_and_model()
         torch.manual_seed(self.seed)
         np.random.seed(self.seed)
@@ -306,18 +313,28 @@ class PyTorchAutoencoderDetector:
         if not np.all(np.isfinite(x)):
             raise ValueError("normal_features contain NaN or Inf")
 
-        rng = np.random.default_rng(self.seed)
-        indices = rng.permutation(len(x))
-        split = max(1, int(round(0.8 * len(x))))
-        train_idx, validation_idx = indices[:split], indices[split:]
-        if len(validation_idx) == 0:
-            validation_idx = indices[-1:]
+        if validation_features is None:
+            rng = np.random.default_rng(self.seed)
+            indices = rng.permutation(len(x))
+            split = max(1, int(round(0.8 * len(x))))
+            train_idx, validation_idx = indices[:split], indices[split:]
+            if len(validation_idx) == 0:
+                validation_idx = indices[-1:]
+            train_x = x[train_idx]
+            validation_x = x[validation_idx]
+        else:
+            train_x = x
+            validation_x = np.asarray(validation_features, dtype=np.float32)
+            if validation_x.ndim != 2 or validation_x.shape[1] != len(FEATURE_NAMES):
+                raise ValueError("validation_features must be a 2-D matrix with the expected feature count")
+            if validation_x.shape[0] < 2 or not np.all(np.isfinite(validation_x)):
+                raise ValueError("validation_features must contain at least two finite rows")
 
-        self.mean = np.mean(x[train_idx], axis=0).astype(np.float32)
-        self.std = np.std(x[train_idx], axis=0).astype(np.float32)
+        self.mean = np.mean(train_x, axis=0).astype(np.float32)
+        self.std = np.std(train_x, axis=0).astype(np.float32)
         self.std = np.where(self.std > 1e-6, self.std, 1.0).astype(np.float32)
-        train_z = ((x[train_idx] - self.mean) / self.std).astype(np.float32)
-        validation_z = ((x[validation_idx] - self.mean) / self.std).astype(np.float32)
+        train_z = ((train_x - self.mean) / self.std).astype(np.float32)
+        validation_z = ((validation_x - self.mean) / self.std).astype(np.float32)
 
         self.model = Autoencoder(train_z.shape[1], self.hidden_size)
         optimizer = torch.optim.Adam(self.model.parameters(), lr=self.learning_rate)
@@ -357,6 +374,7 @@ class PyTorchAutoencoderDetector:
             "threshold": float(self.threshold),
             "feature_names": list(FEATURE_NAMES),
             "model_version": PYTORCH_MODEL_VERSION,
+            "feature_extractor_version": FEATURE_EXTRACTOR_VERSION,
             "framework_version": str(torch.__version__),
             "hidden_size": int(self.hidden_size),
             "training_config": json.dumps({
@@ -368,6 +386,7 @@ class PyTorchAutoencoderDetector:
         metadata = {
             "detector_type": self.kind,
             "model_version": PYTORCH_MODEL_VERSION,
+            "feature_extractor_version": FEATURE_EXTRACTOR_VERSION,
             "framework": "torch",
             "framework_version": torch.__version__,
             "feature_names": list(FEATURE_NAMES),
@@ -396,7 +415,9 @@ class PyTorchAutoencoderDetector:
             except TypeError:
                 payload = torch.load(model_path, map_location="cpu")
             if payload["model_version"] != PYTORCH_MODEL_VERSION:
-                raise ValueError("Incompatible model version")
+                raise ValueError("Incompatible model version; retraining is required")
+            if payload.get("feature_extractor_version") != FEATURE_EXTRACTOR_VERSION:
+                raise ValueError("Incompatible feature extractor; retraining is required")
             if tuple(payload["feature_names"]) != FEATURE_NAMES:
                 raise ValueError("Incompatible feature metadata")
             obj = cls()

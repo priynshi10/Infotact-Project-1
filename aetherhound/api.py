@@ -1,4 +1,4 @@
-﻿"""Loopback HTTP API for the existing AetherHound real-time detection engine."""
+"""Loopback HTTP API for the existing AetherHound real-time detection engine."""
 
 from collections import deque
 from dataclasses import asdict, dataclass
@@ -40,11 +40,13 @@ EVENT_LOGS = {
     "rf_events.jsonl": "RF_ALERT",
     "acoustic_events.jsonl": "ACOUSTIC_ALERT",
     "morse_events.jsonl": "MORSE_ALERT",
+    "anomaly_events.jsonl": "AUTOENCODER_ALERT",
 }
 EVENT_MODALITIES = {
     "RF_ALERT": "RF",
     "ACOUSTIC_ALERT": "ACOUSTIC",
     "MORSE_ALERT": "ACOUSTIC",
+    "AUTOENCODER_ALERT": "ACOUSTIC",
 }
 SOURCE_TYPES = {
     SOURCE_TYPE_LIVE_HARDWARE,
@@ -206,6 +208,9 @@ def _event_metrics(event_kind: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     elif event_kind == "ACOUSTIC_ALERT":
         keys = ("dominant_frequency_hz", "rms_energy", "pulse_count", "pattern_duration_sec")
         evidence_keys = ("energy_ratio", "mean_periodicity", "baseline_rms", "spectral_centroid_hz")
+    elif event_kind == "AUTOENCODER_ALERT":
+        keys = ("anomaly_score", "threshold")
+        evidence_keys = ("detector_type", "input_mode", "signal_type")
     else:
         keys = ("target_pattern", "decoded_morse", "detection_method")
         evidence_keys = (
@@ -242,12 +247,23 @@ def map_detector_event(event_kind: str, payload: Dict[str, Any]) -> Optional[Det
     if modality is None or not isinstance(payload, dict):
         return None
 
-    timestamp_epoch = _finite_number(payload.get("timestamp"))
+    raw_timestamp = payload.get("timestamp")
+    timestamp_epoch = _finite_number(raw_timestamp)
     timestamp = None
     if timestamp_epoch is not None:
         try:
             timestamp = datetime.fromtimestamp(timestamp_epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         except (OverflowError, OSError, ValueError):
+            timestamp_epoch = None
+    elif isinstance(raw_timestamp, str):
+        try:
+            parsed_timestamp = datetime.fromisoformat(raw_timestamp.replace("Z", "+00:00"))
+            if parsed_timestamp.tzinfo is None:
+                parsed_timestamp = parsed_timestamp.replace(tzinfo=timezone.utc)
+            parsed_timestamp = parsed_timestamp.astimezone(timezone.utc)
+            timestamp_epoch = parsed_timestamp.timestamp()
+            timestamp = parsed_timestamp.strftime("%Y-%m-%dT%H:%M:%SZ")
+        except (ValueError, OverflowError, OSError):
             timestamp_epoch = None
 
     confidence_score = _finite_number(payload.get("match_score")) if event_kind == "MORSE_ALERT" else None
@@ -735,6 +751,8 @@ class DetectionService:
         for filename, event_kind in EVENT_LOGS.items():
             event_path = events_dir / filename
             if not event_path.exists():
+                continue
+            if event_kind not in evidence_by_kind:
                 continue
             capture_id, evidence_name = evidence_by_kind[event_kind]
             updated_lines = []

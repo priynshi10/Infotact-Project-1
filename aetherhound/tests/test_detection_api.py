@@ -444,3 +444,69 @@ def test_synthetic_demo_processes_real_detectors(tmp_path):
     assert result["evidence"]["acoustic_wav"].endswith(".wav")
     assert len(result["evidence"]["rf_iq_sha256"]) == 64
     assert len(result["evidence"]["acoustic_wav_sha256"]) == 64
+
+
+def test_autoencoder_alert_lifecycle_and_api_integration(tmp_path):
+    import numpy as np
+
+    class SequenceDetector:
+        def __init__(self):
+            self.statuses = iter(["ANOMALY", "ANOMALY", "NORMAL", "ANOMALY"])
+
+        def predict(self, features, **kwargs):
+            status = next(self.statuses)
+            return {
+                "status": status,
+                "anomaly_score": 5.0 if status == "ANOMALY" else 0.1,
+                "threshold": 1.0,
+                "detector_type": "pytorch_autoencoder",
+            }
+
+    data_dir = tmp_path / "data"
+    engine = RealtimeEngine(data_dir=str(data_dir))
+    service = DetectionService(data_dir=str(data_dir), engine=engine)
+
+    engine.autoencoder_detector = SequenceDetector()
+
+
+    samples = np.sin(
+        np.linspace(0, 2 * np.pi * 8, 2048, dtype=np.float32)
+    )
+    chunk = SimpleNamespace(
+        raw_samples=samples,
+        sample_rate_hz=44100,
+    )
+
+    first = engine._score_acoustic_autoencoder(chunk, input_mode="synthetic")
+    repeated = engine._score_acoustic_autoencoder(chunk, input_mode="synthetic")
+    normal = engine._score_acoustic_autoencoder(chunk, input_mode="synthetic")
+    recovered = engine._score_acoustic_autoencoder(chunk, input_mode="synthetic")
+
+    assert first["status"] == "ANOMALY"
+    assert repeated["status"] == "ANOMALY"
+    assert normal["status"] == "NORMAL"
+    assert recovered["status"] == "ANOMALY"
+
+    event_log = data_dir / "events" / "anomaly_events.jsonl"
+    assert event_log.is_file()
+
+    events = [
+        json.loads(line)
+        for line in event_log.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+    # One event for the first anomaly and another after NORMAL recovery.
+    assert len(events) == 2
+    assert all(event["event_type"] == "Autoencoder Acoustic Anomaly" for event in events)
+    assert all(event["status"] == "ANOMALY" for event in events)
+    assert all(event["source_type"] == SOURCE_TYPE_SYNTHETIC_SIMULATION for event in events)
+
+    snapshot = service.snapshot()
+    autoencoder_records = [
+        item for item in snapshot["detections"]
+        if item.get("modality") == "ACOUSTIC"
+        and item.get("detection_type") == "Autoencoder Acoustic Anomaly"
+    ]
+
+    assert len(autoencoder_records) == 2
