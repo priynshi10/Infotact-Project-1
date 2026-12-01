@@ -1,4 +1,4 @@
-﻿"""
+"""
 AetherHound Acoustic Signal Processor Module
 Executes audio filtering, RMS energy, spectral centroid, dominant frequency,
 spectrogram update, and envelope tracking for incoming microphone chunks.
@@ -14,10 +14,11 @@ from scipy import signal
 
 from aetherhound.dsp.feature_extractor import (
     AcousticFeatures,
-    StreamingEnvelopeFollower,
+
     extract_acoustic_features,
     extract_signal_envelope,
 )
+from aetherhound.dsp.native_envelope import NativeEnvelopeFollower
 from aetherhound.dsp.spectrogram import RollingWaterfallBuffer, compute_stft_spectrogram
 from aetherhound.hardware.acoustic_capture import AudioChunk
 from aetherhound.hardware.config import AcousticConfig
@@ -50,7 +51,7 @@ class AcousticProcessor:
         self.config = config or AcousticConfig()
         self.spectrogram = RollingWaterfallBuffer(max_rows=128, num_bins=256)
         self._baseline_energy_history = deque(maxlen=self.config.rolling_baseline_len)
-        self._envelope_follower = StreamingEnvelopeFollower(self.config.sample_rate_hz)
+        self._envelope_follower = NativeEnvelopeFollower(self.config.sample_rate_hz)
         self._filter_state = None
 
         # Design bandpass filter: preserves typical fan blade frequencies & harmonics (50 Hz - 8000 Hz)
