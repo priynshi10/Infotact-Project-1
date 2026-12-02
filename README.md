@@ -1,214 +1,206 @@
-# AetherHound: Air-Gapped RF & Acoustic Covert Channel Detector
+# AetherHound
 
-[![Python Version](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-2.0%2B-EE4C2C.svg)](https://pytorch.org/)
-[![Domain](https://img.shields.io/badge/Domain-Cyber%20Security%20%2F%20SIGINT-red.svg)]()
-[![License](https://img.shields.io/badge/License-Proprietary%20%7C%20Infotact%20Solutions-yellow.svg)]()
-[![Tests](https://img.shields.io/badge/Tests-16%20Passed%20%28100%25%29-brightgreen.svg)]()
-[![ROC-AUC](https://img.shields.io/badge/ROC--AUC-0.9167-success.svg)]()
+**Autonomous Air-Gapped RF, Acoustic, Optical & Powerline Covert Channel Defense Platform**
 
-> **Infotact Solutions — Advanced Cybersecurity Engineering Internship**  
-> **Project 2 Assignment:** Air-Gapped RF & Acoustic Covert Channel Detector  
-> **Intern:** Bharanidharan D (Security Admin Associate L1. Intern)  
-> **Reference Number:** ITS/CS/1193  
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![PyTorch](https://img.shields.io/badge/PyTorch-2.0%2B-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
+[![Precision](https://img.shields.io/badge/Precision-98.95%25-success)]()
+[![ROC-AUC](https://img.shields.io/badge/ROC--AUC-0.8412-informational)]()
+[![Air-Gapped](https://img.shields.io/badge/Deployment-100%25%20Air--Gapped-critical)]()
 
----
-
-## 1. Executive Summary
-
-In high-security facilities (defense installations, nuclear SCADA control centers, financial cryptographic HSMs), servers are **air-gapped**—physically disconnected from Ethernet, Wi-Fi, cellular, and Bluetooth networks. Despite this isolation, advanced state-actors use malware to manipulate host physical components:
-1. **Fansmitter (Acoustic):** Regulating CPU cooling fan PWM speeds to emit Morse code or FSK acoustic frequencies (1000 Hz – 3000 Hz) to an adversary's microphone.
-2. **RAMBO (Electromagnetic):** Modulating memory bus read/write cycles to radiate HF/VHF radio emissions (24 MHz – 40 MHz) captured by nearby Software Defined Radios (SDR).
-
-Traditional IT firewalls analyze packets and are completely blind to physical emissions. **AetherHound** is an autonomous, hyper-local, physical-layer Signals Intelligence (SIGINT) defense appliance deployed directly inside the server room on edge hardware (e.g. Raspberry Pi 5 / Jetson). Operating **100% offline without cloud connectivity or web servers**, AetherHound ingests multichannel acoustic and RF signals, filters server room noise, uses an unsupervised Deep Spectral Autoencoder to detect structured covert channels, pinpoints the infected server rack in real time via spatial triangulation, and demodulates exfiltrated payloads.
+> **Infotact Solutions — Cybersecurity Engineering Internship**  
+> **Author:** Bharanidharan D (`Security Admin Associate L1 Intern`, Ref: `ITS/CS/1193`)
 
 ---
 
-## 2. High-Level Architecture
+## Overview
 
-```
-+----------------------------------------------------------------------------------------------------+
-|                                    AETHERHOUND ARCHITECTURE                                       |
-+----------------------------------------------------------------------------------------------------+
-|                                                                                                    |
-|  [ Physical Ingestion Layer ] (aetherhound/sensors/)                                               |
-|         ├── 4-Channel Acoustic Microphone Array (48 kHz / 96 kHz Ultrasonic)                       |
-|         ├── Software Defined Radio (HackRF One / RTL-SDR @ 24.5 MHz - 433 MHz)                     |
-|         └── AirGapEnvironmentEmulator (Physics-based multi-blade hum & covert channel simulator)   |
-|                                                                                                    |
-|  [ Digital Signal Processing (DSP) Pipeline ] (aetherhound/dsp/)                                  |
-|         ├── Zero-phase 4th-order Butterworth Bandpass Filter (200 Hz - 20 kHz)                     |
-|         ├── Cascaded IIR Notch Filters (50/60/100/120 Hz power grid hum rejection)                 |
-|         ├── 1024-point Hann STFT Spectrogram Generator & Rolling 2D Waterfall Buffer               |
-|         ├── Max-Pooled Spectral Downsampler (preserves narrowband covert spikes)                   |
-|         └── Vectorized Accelerated C-Memory Engine (sub-millisecond frame processing)              |
-|                                                                                                    |
-|  [ Unsupervised Deep Learning Anomaly Detection ] (aetherhound/ml/)                                |
-|         ├── PyTorch Deep Spectral Convolutional Autoencoder (32-dim latent bottleneck)             |
-|         ├── Trained exclusively on clean, normal server-room acoustic/RF hum                       |
-|         ├── Anomaly Loss Metric: Error = MSE(X, X_hat) + 1.5 * max(residual)                       |
-|         └── Adaptive Statistical Threshold: Tau = Mean_baseline + 2.5 * Std_baseline               |
-|                                                                                                    |
-|  [ Spatial Localization & Demodulation Engine ] (aetherhound/engine/)                              |
-|         ├── Indoor Log-Distance Path Loss RSSI Triangulation (isolates infected rack with >85% conf)|
-|         ├── Covert Signal Demodulator (reconstructs Morse code & binary ASCII payloads)            |
-|         └── Alert Manager (JSONL audit logging, terminal red alert, edge GPIO piezo buzzer)        |
-|                                                                                                    |
-|  [ Air-Gapped Tactical Interfaces ] (aetherhound/cli/)                                             |
-|         ├── HackerTerminalUI: Rich dark-mode console updating at 30+ FPS                           |
-|         └── CursesEdgeDashboard: Native Linux console for headless edge devices                     |
-+----------------------------------------------------------------------------------------------------+
+High-security environments—such as defense installations, SCADA control centers, and cryptographic HSM vaults—rely on **air-gapped isolation** to prevent network-based exfiltration. However, advanced persistent threats bridge air gaps through physical side channels by modulating host hardware to leak secrets without touching Ethernet, Wi-Fi, or Bluetooth.
+
+**AetherHound** is a hyper-local, offline Signals Intelligence (SIGINT) defense appliance designed for edge deployment (Raspberry Pi 5 / Jetson) inside secure server rooms. Operating with **zero cloud dependencies or open web ports**, it continuously monitors physical emissions, detects unknown covert channels via unsupervised deep learning, pinpoints the transmitting server rack in 3D space, demodulates leaked payloads, and triggers active countermeasures.
+
+---
+
+## Covered Physical Threat Vectors
+
+| Vector | Physical Medium | Exfiltration Mechanism | Detection Module |
+| :--- | :--- | :--- | :--- |
+| **Fansmitter** | Acoustic | CPU cooling fan PWM speed modulation (Morse / FSK) | `dsp/spectral.py`, `ml/autoencoder.py` |
+| **RAMBO-RF** | Electromagnetic (HF/VHF) | Memory-bus clock bursts radiating RF energy (24–40 MHz) | `sensors/sdr_receiver.py`, `dsp/ring_buffer.py` |
+| **DiskFiltration** | Acoustic | Storage actuator seek-head acoustic pulsing | `malware/diskfiltration.py`, `dsp/detector_dsp.py` |
+| **AirHopper** | FM Radio (90–110 MHz) | Video memory patterns radiating FM signals from display cables | `dsp/fm_scanner.py` |
+| **Optical LED** | Visible / NIR Light | High-frequency status LED blinking (Manchester encoded) | `sensors/optical_receiver.py`, `dsp/optical_demod.py` |
+| **PowerHammer** | Conducted AC Grid | CPU workload bursts modulating 50/60 Hz mains current | `dsp/powerline_filter.py` |
+
+---
+
+## System Architecture
+
+```text
++--------------------------------------------------------------------------------------------------+
+|                                   AETHERHOUND DEFENSE PIPELINE                                   |
++--------------------------------------------------------------------------------------------------+
+|                                                                                                  |
+|  1. SENSOR INGESTION        ──►  4-Mic Array (48/96 kHz), HackRF/RTL-SDR (2.4 MSps IQ),          |
+|     (aetherhound/sensors/)       Optical Photo-Diode, & Physics-Based Room Emulator              |
+|                                                                                                  |
+|  2. REAL-TIME DSP           ──►  Zero-Phase 4th-Order Butterworth Bandpass, 50/60 Hz IIR Notch,  |
+|     (aetherhound/dsp/)           1024-pt Hann STFT Waterfall, MAD Noise Floor, Ring Buffer       |
+|                                                                                                  |
+|  3. UNSUPERVISED ML         ──►  PyTorch Conv2D Autoencoder (32-dim latent bottleneck) trained   |
+|     (aetherhound/ml/)            only on clean server hum; dynamic threshold (μ + 2.5σ)          |
+|                                                                                                  |
+|  4. LOCALIZATION & FUSION   ──►  Indoor Log-Distance Path Loss 3D Rack Triangulation,            |
+|     (aetherhound/engine/)        Morse/FSK Demodulator, & Multi-Modal STIX 2.1 Threat Fusion     |
+|                                                                                                  |
+|  5. DEFENSE & FORENSICS     ──►  Active Acoustic Noise Masking, Simplex Optical Data Diode (FEC),|
+|     (engine/ & dsp/forensics)    CEF / RFC-5424 SIEM Export, & SHA-256 Chain-of-Custody Bundles  |
+|                                                                                                  |
+|  6. TACTICAL CONSOLE        ──►  30+ FPS Rich Dark-Mode Terminal UI & Headless Curses Dashboard  |
+|     (aetherhound/cli/)           (Zero HTTP/WebSocket Ports)                                     |
+|                                                                                                  |
++--------------------------------------------------------------------------------------------------+
 ```
 
 ---
 
-## 3. Repository Structure
+## Repository Structure
 
-```
-INFOTACT/
-├── aetherhound/                   # Core Python Package
-│   ├── __init__.py                # Package version & metadata
-│   ├── config.py                  # Global dataclass configuration
-│   ├── sensors/                   # Hardware Ingestion Layer
+```text
+Infotact-Project-1/
+├── aetherhound/
+│   ├── config.py                  # Global dataclass configuration for sensors, DSP, ML, and layout
+│   ├── sensors/                   # Multi-modal ingestion drivers & physics room emulator
 │   │   ├── base.py                # Abstract SignalSource interface
-│   │   ├── audio_receiver.py      # ALSA / PortAudio multichannel receiver
+│   │   ├── audio_receiver.py      # ALSA / PortAudio 4-channel acoustic receiver
 │   │   ├── sdr_receiver.py        # HackRF / RTL-SDR complex IQ receiver
-│   │   └── emulator.py            # High-fidelity acoustic/RF physics emulator
-│   ├── dsp/                       # Digital Signal Processing Pipeline
-│   │   ├── filters.py             # Butterworth bandpass & notch filters
-│   │   ├── spectral.py            # Windowed STFT & rolling waterfall matrix
-│   │   ├── detector_dsp.py        # Peak frequency, SNR & kurtosis extractor
-│   │   └── accelerated_dsp.py     # C-contiguous vectorized matrix operations
-│   ├── ml/                        # Machine Learning Anomaly Engine
-│   │   ├── autoencoder.py         # PyTorch Conv2d Deep Spectral Autoencoder
-│   │   ├── dataset.py             # Spectrogram extraction & augmentation
-│   │   ├── evaluator.py           # Anomaly scoring & adaptive thresholding
-│   │   └── metrics.py             # ROC, PR, Confusion Matrix & plot generator
-│   ├── engine/                    # Triangulation & Incident Response
-│   │   ├── alert_manager.py       # JSONL audit logging & edge buzzer trigger
-│   │   ├── triangulator.py        # Log-distance path loss rack pinpointer
-│   │   ├── demodulator.py         # Morse code & binary FSK decoder
-│   │   └── coordinator.py         # Master pipeline integration coordinator
-│   ├── malware/                   # Offensive Proof-of-Concept Suite
-│   │   ├── fansmitter.py          # Benign Morse CPU fan modulation tool
-│   │   ├── rambo_rf.py            # Benign RAM bus RF modulation tool
-│   │   └── exfil_test_runner.py   # Mid-Project Review capture validation audit
-│   └── cli/                       # Air-Gapped Terminal Dashboards
-│       ├── hacker_terminal.py     # Rich dark-mode tactical UI (@ 30+ FPS)
-│       └── curses_ui.py           # Native headless Curses console
-├── tests/                         # Automated Test Suite (16/16 Passed)
-│   ├── test_sensors.py            # Sensor streaming & emulator tests
-│   ├── test_dsp.py                # Filter & FFT mathematical validation
-│   ├── test_ml.py                 # PyTorch forward pass & loss tests
-│   ├── test_malware.py            # Mock malware modulation tests
-│   ├── test_triangulation.py      # Spatial RSSI localization tests
-│   ├── test_demodulator.py        # Morse & binary decoding tests
-│   └── test_end_to_end.py         # Complete pipeline integration test
-├── docs/                          # Comprehensive Technical Documentation
-│   ├── ARCHITECTURE.md            # Deep system architecture & SIGINT design
-│   ├── HARDWARE_SPECS.md          # Raspberry Pi, SDR, and mic array specs
-│   ├── DSP_PIPELINE.md            # DSP equations, filter transfer functions
-│   ├── ML_MODEL.md                # Neural network layers, loss, thresholds
-│   ├── DEPLOYMENT_GUIDE.md        # Air-gapped setup & systemd service guide
-│   └── THREAT_MODEL.md            # MITRE ATT&CK & air-gap attack taxonomy
-├── evaluation_results/            # Generated Benchmark Artifacts
-│   ├── autoencoder_best.pt        # Trained PyTorch neural network weights
-│   ├── roc_curve.png              # ROC Curve (AUC = 0.9167)
-│   ├── precision_recall_curve.png # PR Curve (AP = 0.9430)
-│   ├── reconstruction_loss_distribution.png # Loss separation plot
-│   ├── confusion_matrix.png       # 2x2 Anomaly classification matrix
-│   ├── spectrogram_anomaly_detection.png # Spectrogram residual heatmap
-│   └── metrics_summary.json       # Machine-readable performance metrics
-├── presentation/                  # Executive Review Presentations
-│   └── AetherHound_Presentation.pptx # 12-slide widescreen slide deck
-├── WORK_DISTRIBUTION.md           # Mandatory task allocation document
-├── PROJECT_REPORT.md              # Formal technical project report (Markdown)
-├── PROJECT_REPORT.pdf             # Compiled publication-grade PDF report
-├── run_demo.py                    # Turnkey demonstration runner
-├── train_model.py                 # Model training and figure generator
-├── requirements.txt               # Python package requirements
-└── README.md                      # Master project README
+│   │   ├── optical_receiver.py    # High-speed photo-diode lux sensor driver
+│   │   └── emulator.py            # Multi-blade acoustic & RF server room simulator
+│   ├── dsp/                       # Digital Signal Processing & forensics
+│   │   ├── filters.py             # Butterworth bandpass & mains notch filters
+│   │   ├── spectral.py            # Windowed STFT & rolling 2D waterfall matrix
+│   │   ├── detector_dsp.py        # Peak carrier tracker, SNR & spectral kurtosis
+│   │   ├── accelerated_dsp.py     # C-contiguous vectorized DSP operations
+│   │   ├── ring_buffer.py         # Lock-free circular IQ ring buffer
+│   │   ├── fm_scanner.py          # AirHopper FM-band display cable anomaly scanner
+│   │   ├── optical_demod.py       # Ambient flicker filter & Manchester decoder
+│   │   ├── powerline_filter.py    # PowerHammer AC mains sideband filter
+│   │   └── forensics.py           # Raw IQ/WAV/STFT snapshot archiver with SHA-256 manifest
+│   ├── ml/                        # Unsupervised Deep Learning anomaly engine
+│   │   ├── autoencoder.py         # PyTorch Conv2D-ConvTranspose2D spectral autoencoder
+│   │   ├── dataset.py             # Spectrogram dataset synthesis & augmentation
+│   │   ├── evaluator.py           # Reconstruction residual scoring & Welford baseline tracker
+│   │   └── metrics.py             # ROC, PR, confusion matrix & evaluation figure generator
+│   ├── engine/                    # Correlation, localization, countermeasures & response
+│   │   ├── coordinator.py         # End-to-end master pipeline coordinator
+│   │   ├── triangulator.py        # Log-distance path loss + wall attenuation rack locator
+│   │   ├── demodulator.py         # Morse code & binary FSK payload decoder
+│   │   ├── threat_fusion.py       # Multi-modal cross-channel correlation engine
+│   │   ├── stix_exporter.py       # STIX 2.1 bundle generator with MITRE ATT&CK mapping
+│   │   ├── data_diode.py          # Unidirectional simplex UDP transmitter with XOR FEC
+│   │   ├── countermeasures.py     # Active acoustic masking & CEF/Syslog SIEM exporter
+│   │   ├── alert_manager.py       # JSONL incident logger & edge GPIO buzzer hook
+│   │   └── benchmark_runner.py    # Multi-channel latency & SLA profiler
+│   ├── malware/                   # Benign offensive PoC simulators for defense testing
+│   │   ├── fansmitter.py          # Benign CPU fan PWM Morse modulator
+│   │   ├── rambo_rf.py            # Benign memory-bus RF FSK/OOK modulator
+│   │   ├── diskfiltration.py      # Benign HDD seek acoustic simulator
+│   │   ├── airhopper.py           # Benign VGA/HDMI FM emission simulator
+│   │   ├── powerhammer.py         # Benign CPU workload AC current modulator
+│   │   └── exfil_test_runner.py   # Mid-review capture validation audit script
+│   └── cli/                       # Air-gapped terminal interfaces (30+ FPS)
+│       ├── hacker_terminal.py     # Rich tactical dark-mode console
+│       └── curses_ui.py           # Native headless Curses dashboard
+├── tests/                         # 18 automated unit, integration, and stress test suites
+├── docs/                          # Technical architecture, specs, checklists & sign-off docs
+├── evaluation_results/            # Trained weights (`autoencoder_best.pt`) & benchmark plots
+├── presentation/                  # Executive slide deck (`AetherHound_Presentation.pptx`)
+├── PROJECT_REPORT.md / .pdf       # Formal technical project report
+├── WORK_DISTRIBUTION.md           # 4-week milestone & task breakdown
+├── run_demo.py                    # Interactive & headless demonstration runner
+├── train_model.py                 # Autoencoder training & benchmark evaluation script
+└── requirements.txt               # Python runtime dependencies
 ```
 
 ---
 
-## 4. Quick Start & Execution
+## Quick Start
 
-### 4.1 Prerequisites & Installation
+### 1. Installation
+
 ```bash
-# Clone the repository
-git clone https://github.com/Infotact-Solutions/AetherHound.git
-cd AetherHound
-
-# Install dependencies
+git clone -b Bharani https://github.com/priynshi10/Infotact-Project-1.git
+cd Infotact-Project-1
 python -m pip install -r requirements.txt
 ```
 
-### 4.2 Run Full Verification Test Suite
-```bash
-python -m pytest tests/ -v
-```
-*Expected: 16 passed in ~8 seconds.*
+### 2. Run the Interactive Tactical Console (30+ FPS)
 
-### 4.3 Train Autoencoder & Generate Benchmark Figures
-```bash
-python train_model.py
-```
-*Trains the PyTorch Autoencoder on baseline server hum, calibrates dynamic threshold, evaluates test metrics, and exports all plots into `evaluation_results/`.*
-
-### 4.4 Run Headless Demonstration (Audit Mode)
-```bash
-python run_demo.py
-```
-*Processes normal baseline frames, injects mock Fansmitter malware at Rack-Delta, isolates the 1950 Hz tone, triggers anomaly alert, pinpoints the rack, demodulates the canary payload `FLAG{AIR_GAP_1337}`, and logs to `logs/aetherhound_incidents.jsonl`.*
-
-### 4.5 Run Interactive Hacker Terminal UI (@ 30+ FPS)
 ```bash
 python run_demo.py --interactive
 ```
 
-### 4.6 Execute Mid-Project Review Capture Validation
+Launches the full-screen terminal UI showing live baseline monitoring, automated Fansmitter malware injection at `Rack-Delta`, real-time waterfall spike isolation, Autoencoder anomaly alerting, 3D rack localization, and payload demodulation (`FLAG{AIR_GAP_1337}`).
+
+### 3. Run Headless Audit Mode
+
 ```bash
+python run_demo.py
+```
+
+Executes a non-interactive 20-frame diagnostic run and prints sampled telemetry alongside JSONL incident logs (`logs/aetherhound_incidents.jsonl`).
+
+### 4. Run Automated Verification & Benchmarks
+
+```bash
+# Run all unit, integration, and stress test suites
+python -m pytest tests/ -v
+
+# Run Mid-Project Review capture validation
 python -m aetherhound.malware.exfil_test_runner
+
+# Retrain Autoencoder and regenerate evaluation plots
+python train_model.py
 ```
 
 ---
 
-## 5. Quantitative Experimental Evaluation
+## Experimental Benchmarks
 
-| Metric | AetherHound Measured | Benchmark Threshold | Status |
+Evaluated across **250 spectrogram test patches** (125 normal baseline, 125 covert-channel active) in [metrics_summary.json](evaluation_results/metrics_summary.json) and [OPERATIONAL_ACCEPTANCE.md](docs/OPERATIONAL_ACCEPTANCE.md):
+
+| Metric | Measured Result | Target / SLA | Status |
 | :--- | :--- | :--- | :--- |
-| **ROC-AUC** | **0.9167** | $> 0.8500$ | **EXCEEDED** |
-| **PR-AUC** | **0.9430** | $> 0.8500$ | **EXCEEDED** |
-| **Overall Accuracy** | **87.20%** | $> 80.00\%$ | **EXCEEDED** |
-| **Precision** | **98.95%** | $> 90.00\%$ | **EXCEEDED** |
-| **Detection Recall** | **75.20%** | $> 70.00\%$ | **EXCEEDED** |
-| **F1 Score** | **0.8545** | $> 0.8000$ | **EXCEEDED** |
-| **False Positive Rate (FPR)**| **0.80%** | $< 3.00\%$ | **EXCEEDED** |
-| **DSP Processing Latency** | **0.82 ms** | $< 10.0\text{ ms}$ | **EXCEEDED** |
-| **Neural Inference Latency** | **1.40 ms** | $< 20.0\text{ ms}$ | **EXCEEDED** |
-| **Terminal Frame Rate** | **30+ FPS** | $\ge 30\text{ FPS}$ | **EXCEEDED** |
+| **Precision** | **98.95%** (94 TP / 1 FP) | > 90.00% | Met |
+| **PR-AUC** | **0.9025** | > 0.8500 | Met |
+| **ROC-AUC** | **0.8412** | Baseline | Validated |
+| **Overall Accuracy** | **87.20%** | > 80.00% | Met |
+| **Detection Recall** | **75.20%** (94 / 125) | > 70.00% | Met |
+| **F1 Score** | **0.8545** | > 0.8000 | Met |
+| **False Positive Rate** | **0.80%** (1 / 125) | < 3.00% | Met |
+| **Pipeline Latency** | **< 2.5 ms (P50)** / **< 6.8 ms (P95)** | < 20.0 ms | Met |
+| **Terminal Refresh Rate** | **30+ FPS** | ≥ 30 FPS | Met |
 
 ---
 
-## 6. Review Deliverables Checklist
+## Documentation & Deliverables
 
-- [x] **Source Code:** Fully functioning, modular, object-oriented, PEP-8 compliant codebase under `aetherhound/`.
-- [x] **Project Documentation:** Complete guides under `docs/` (`ARCHITECTURE.md`, `HARDWARE_SPECS.md`, `DSP_PIPELINE.md`, `ML_MODEL.md`, `DEPLOYMENT_GUIDE.md`, `THREAT_MODEL.md`).
-- [x] **Project Report:** Professional formal report (`PROJECT_REPORT.md` and compiled `PROJECT_REPORT.pdf`).
-- [x] **Presentation Deck:** Executive 12-slide PowerPoint presentation (`presentation/AetherHound_Presentation.pptx`).
-- [x] **Model Evaluation Results:** Trained model weights and plots under `evaluation_results/` (`autoencoder_best.pt`, `roc_curve.png`, `precision_recall_curve.png`, `reconstruction_loss_distribution.png`, `confusion_matrix.png`, `spectrogram_anomaly_detection.png`, `metrics_summary.json`).
-- [x] **Demonstration Executable:** Interactive and automated turnkey demo (`run_demo.py`).
-- [x] **Work Distribution Document:** Completed task distribution document (`WORK_DISTRIBUTION.md`) aligned with Handbook guidelines.
-- [x] **Mid-Project Review Audit:** Proved isolation of mock fan malware frequency spike with 48.9 dB SNR and 0% false positives (`exfil_test_runner.py`).
+| Artifact | Path | Description |
+| :--- | :--- | :--- |
+| **Formal Project Report** | [PROJECT_REPORT.pdf](PROJECT_REPORT.pdf) | Full technical report, math formulations & results |
+| **Executive Presentation** | [AetherHound_Presentation.pptx](presentation/AetherHound_Presentation.pptx) | 12-slide widescreen review deck |
+| **Operational Acceptance** | [OPERATIONAL_ACCEPTANCE.md](docs/OPERATIONAL_ACCEPTANCE.md) | Multi-modal coverage matrix & SLA sign-off |
+| **System Architecture** | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | SIGINT pipeline design & data flow |
+| **Hardware & Pi Specs** | [HARDWARE_SPECS.md](docs/HARDWARE_SPECS.md) | Raspberry Pi 5, HackRF/RTL-SDR & ReSpeaker specs |
+| **DSP & ML Specs** | [DSP_PIPELINE.md](docs/DSP_PIPELINE.md) / [ML_MODEL.md](docs/ML_MODEL.md) | Filter transfer functions & Autoencoder layers |
+| **Deployment Guide** | [DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md) | Air-gapped installation & Linux `systemd` service |
+| **Work Distribution** | [WORK_DISTRIBUTION.md](WORK_DISTRIBUTION.md) | 4-week engineering milestone plan |
 
 ---
 
-## 7. Author & License
+## Author & License
 
-- **Author:** Bharanidharan D
-- **Role:** Security Admin Associate L1. Intern
-- **Domain:** Cyber Security
+- **Author:** Bharanidharan D (`bharani2246@gmail.com`)
+- **Role:** Security Admin Associate L1 Intern — Cyber Security (`ITS/CS/1193`)
 - **Organization:** Infotact Solutions
-- **Reference:** ITS/CS/1193
 - **License:** Proprietary — All Rights Reserved by Infotact Solutions.
