@@ -510,3 +510,37 @@ def test_autoencoder_alert_lifecycle_and_api_integration(tmp_path):
     ]
 
     assert len(autoencoder_records) == 2
+
+def test_autoencoder_quiet_audio_skips_ml_scoring(tmp_path):
+    import numpy as np
+    from types import SimpleNamespace
+
+    class NeverCalledDetector:
+        kind = "pytorch_autoencoder"
+        threshold = 2.0
+
+        def predict(self, *args, **kwargs):
+            raise AssertionError("Quiet audio must not reach ML scoring")
+
+    engine = RealtimeEngine(data_dir=str(tmp_path))
+    engine.autoencoder_detector = NeverCalledDetector()
+
+    quiet_samples = np.zeros(2048, dtype=np.float32)
+    chunk = SimpleNamespace(
+        raw_samples=quiet_samples,
+        sample_rate_hz=44100,
+    )
+
+    result = engine._score_acoustic_autoencoder(
+        chunk,
+        input_mode="hardware",
+    )
+
+    assert result["status"] == "QUIET"
+    assert result["anomaly_score"] is None
+    assert result["rms"] == 0.0
+    assert engine._telemetry.anomaly_status == "QUIET"
+    assert engine._autoencoder_last_status == "QUIET"
+
+    event_log = tmp_path / "events" / "anomaly_events.jsonl"
+    assert not event_log.exists()

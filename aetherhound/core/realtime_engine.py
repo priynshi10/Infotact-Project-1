@@ -31,6 +31,9 @@ from aetherhound.hardware.config import HardwareConfig
 from aetherhound.hardware.rf_capture import RFCaptureDevice
 
 
+# Near-silence filter for acoustic ML scoring.
+ACOUSTIC_QUIET_RMS_THRESHOLD = 0.001
+
 @dataclass
 class EngineTelemetry:
     """Real-time performance and pipeline metrics."""
@@ -366,6 +369,27 @@ class RealtimeEngine:
             samples = np.asarray(proc_chunk.raw_samples, dtype=np.float32)
             if samples.ndim != 1 or samples.size < 32:
                 return None
+
+            chunk_rms = float(np.sqrt(np.mean(np.square(samples.astype(np.float64)))))
+
+            if chunk_rms < ACOUSTIC_QUIET_RMS_THRESHOLD:
+                with self._telemetry_lock:
+                    self._telemetry.anomaly_score = None
+                    self._telemetry.anomaly_status = "QUIET"
+                    self._telemetry.baseline_model_status = "TRAINED"
+
+                self._autoencoder_last_status = "QUIET"
+
+                return {
+                    "status": "QUIET",
+                    "anomaly_score": None,
+                    "threshold": getattr(detector, "threshold", None),
+                    "detector_type": getattr(detector, "kind", "pytorch_autoencoder"),
+                    "input_mode": input_mode,
+                    "signal_type": "ACOUSTIC",
+                    "reason": "Signal RMS below quiet threshold",
+                    "rms": chunk_rms,
+                }
 
             source_rate = int(proc_chunk.sample_rate_hz)
             target_rate = 44100
