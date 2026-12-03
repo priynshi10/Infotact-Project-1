@@ -14,6 +14,7 @@ from aetherhound.detection.anomaly_detector import (
     generate_synthetic_dataset,
 )
 from aetherhound.scripts.capability_check import capability_report
+from aetherhound.scripts.ml_demo import inspect_model_status
 from aetherhound.detection.anomaly_detector import PyTorchAutoencoderDetector
 from aetherhound.core.pipeline import run_pipeline
 
@@ -133,3 +134,24 @@ def test_synthetic_end_to_end_pipeline(tmp_path, monkeypatch):
     )
     assert result["input_mode"] == "synthetic"
     assert result["status"] in ("NORMAL", "ANOMALY")
+
+
+
+def test_ml_status_reports_missing_models(tmp_path):
+    status = inspect_model_status(str(tmp_path))
+    assert status["numpy_baseline"] == "NOT FOUND"
+    assert status["pytorch_autoencoder"] in (
+        "NOT FOUND",
+        "UNAVAILABLE (PyTorch not installed)",
+    )
+
+
+def test_ml_status_reports_loadable_pytorch_model(tmp_path):
+    pytest.importorskip("torch")
+    x, y = generate_synthetic_dataset(count_per_class=30, seed=654)
+    detector = PyTorchAutoencoderDetector(percentile=95.0, seed=654, epochs=2)
+    detector.train(x[y == 0])
+    detector.save(str(tmp_path))
+
+    status = inspect_model_status(str(tmp_path))
+    assert status["pytorch_autoencoder"] == "LOADABLE"
