@@ -12,6 +12,7 @@ import os
 import queue
 import threading
 import time
+import uuid
 from typing import Callable, Deque, Dict, List, Optional
 from collections import deque
 
@@ -415,6 +416,7 @@ class RealtimeEngine:
 
             if status == "ANOMALY" and self._autoencoder_last_status != "ANOMALY":
                 event = {
+                    "event_id": uuid.uuid4().hex,
                     "timestamp": timestamp,
                     "sensor": "ACOUSTIC-AE",
                     "sensor_id": "ACOUSTIC-AE",

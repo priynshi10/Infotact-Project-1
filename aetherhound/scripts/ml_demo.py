@@ -111,13 +111,42 @@ def main() -> None:
         print(f"Confusion matrix: TN={tn} FP={fp} FN={fn} TP={tp}")
         return
 
+    statuses = inspect_model_status(args.model_dir)
+    print("numpy_baseline: " + statuses["numpy_baseline"])
+    print("pytorch_autoencoder: " + statuses["pytorch_autoencoder"])
+
+
+def inspect_model_status(model_dir):
+    """Check actual model loadability instead of relying on file existence."""
     import importlib.util
-    torch_available = importlib.util.find_spec("torch") is not None
-    numpy_model = os.path.isfile(os.path.join(args.model_dir, "anomaly_model.npz"))
-    pytorch_model = os.path.isfile(os.path.join(args.model_dir, "pytorch_autoencoder.pt"))
-    print("numpy_baseline: AVAILABLE; model=" + ("TRAINED" if numpy_model else "NOT TRAINED"))
-    print("pytorch_autoencoder:", "AVAILABLE" if torch_available else "UNAVAILABLE",
-          "; model=" + ("TRAINED" if pytorch_model else "NOT TRAINED"))
+
+    numpy_path = os.path.join(model_dir, "anomaly_model.npz")
+    pytorch_path = os.path.join(model_dir, "pytorch_autoencoder.pt")
+
+    if not os.path.isfile(numpy_path):
+        numpy_status = "NOT FOUND"
+    else:
+        try:
+            NumPyAnomalyDetector.load(model_dir)
+            numpy_status = "LOADABLE"
+        except Exception as exc:
+            numpy_status = f"INVALID ({type(exc).__name__}: {exc})"
+
+    if importlib.util.find_spec("torch") is None:
+        pytorch_status = "UNAVAILABLE (PyTorch not installed)"
+    elif not os.path.isfile(pytorch_path):
+        pytorch_status = "NOT FOUND"
+    else:
+        try:
+            PyTorchAutoencoderDetector.load(model_dir)
+            pytorch_status = "LOADABLE"
+        except Exception as exc:
+            pytorch_status = f"INVALID ({type(exc).__name__}: {exc})"
+
+    return {
+        "numpy_baseline": numpy_status,
+        "pytorch_autoencoder": pytorch_status,
+    }
 
 
 if __name__ == "__main__":

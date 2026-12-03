@@ -300,9 +300,13 @@ def map_detector_event(event_kind: str, payload: Dict[str, Any]) -> Optional[Det
         "source_type": _source_type(payload),
         "metrics": metrics,
     }
-    event_id = hashlib.sha256(
-        json.dumps(event_identity, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-    ).hexdigest()
+    supplied_event_id = payload.get("event_id")
+    if isinstance(supplied_event_id, str) and supplied_event_id.strip():
+        event_id = supplied_event_id.strip()
+    else:
+        event_id = hashlib.sha256(
+            json.dumps(event_identity, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        ).hexdigest()
 
     return DetectionRecord(
         event_id=event_id,
