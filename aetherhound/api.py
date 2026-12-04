@@ -77,7 +77,7 @@ def _iso_timestamp(epoch: Optional[float]) -> Optional[str]:
     if epoch is None:
         return None
     try:
-        return datetime.fromtimestamp(float(epoch), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return datetime.fromtimestamp(float(epoch), tz=timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     except (OverflowError, OSError, ValueError):
         return None
 
@@ -252,7 +252,7 @@ def map_detector_event(event_kind: str, payload: Dict[str, Any]) -> Optional[Det
     timestamp = None
     if timestamp_epoch is not None:
         try:
-            timestamp = datetime.fromtimestamp(timestamp_epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            timestamp = datetime.fromtimestamp(timestamp_epoch, tz=timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         except (OverflowError, OSError, ValueError):
             timestamp_epoch = None
     elif isinstance(raw_timestamp, str):
@@ -262,7 +262,7 @@ def map_detector_event(event_kind: str, payload: Dict[str, Any]) -> Optional[Det
                 parsed_timestamp = parsed_timestamp.replace(tzinfo=timezone.utc)
             parsed_timestamp = parsed_timestamp.astimezone(timezone.utc)
             timestamp_epoch = parsed_timestamp.timestamp()
-            timestamp = parsed_timestamp.strftime("%Y-%m-%dT%H:%M:%SZ")
+            timestamp = parsed_timestamp.isoformat(timespec="milliseconds").replace("+00:00", "Z")
         except (ValueError, OverflowError, OSError):
             timestamp_epoch = None
 
