@@ -38,7 +38,7 @@ def test_rf_detection_mapping_preserves_synthetic_source_and_metrics():
     assert record.confidence_score is None
     assert record.metrics["detected_freq_hz"] == 434_070_000.0
     assert record.metrics["sigma_deviation"] == 11.3
-    assert record.timestamp == "2026-11-12T07:41:20Z"
+    assert record.timestamp == "2026-11-12T07:41:20.400Z"
 
 
 def test_acoustic_and_morse_detection_mapping_uses_real_confidence_only():

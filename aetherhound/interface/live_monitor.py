@@ -163,7 +163,7 @@ class LiveMonitorInterface:
 
         # 5. Events Table
         event_table = Table(box=None, expand=True)
-        event_table.add_column("Timestamp", style="cyan", width=12)
+        event_table.add_column("Timestamp (UTC)", style="cyan", min_width=24, no_wrap=True)
         event_table.add_column("Sensor", style="yellow", width=10)
         event_table.add_column("Event", style="bold white", width=34)
         event_table.add_column("Evidence & Telemetry", style="dim")

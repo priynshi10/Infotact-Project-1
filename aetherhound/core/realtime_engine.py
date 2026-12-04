@@ -454,10 +454,11 @@ class RealtimeEngine:
 
     def _handle_rf_alert(self, alert: RFAlertEvent) -> None:
         event_dict = {
-            "timestamp": time.strftime("%H:%M:%S", time.localtime(alert.timestamp)),
+            "timestamp": _dt.datetime.fromtimestamp(alert.timestamp, tz=_dt.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            "timestamp_epoch": alert.timestamp,
             "sensor": alert.sensor_id,
             "event": alert.event_type,
-            "evidence": f"Peak {alert.signal_power_db} dB at {alert.detected_freq_hz / 1e6:.3f} MHz (+{alert.deviation_db} dB)",
+            "evidence": f"Peak {alert.signal_power_db} dB at {alert.detected_freq_hz:.1f} Hz ({alert.detected_freq_hz / 1e6:.3f} MHz, +{alert.deviation_db} dB)",
         }
         print(
             f"[DETECTION] RF | {alert.event_type} | sensor={alert.sensor_id} | "
@@ -475,10 +476,11 @@ class RealtimeEngine:
 
     def _handle_acoustic_alert(self, alert: AcousticAlertEvent) -> None:
         event_dict = {
-            "timestamp": time.strftime("%H:%M:%S", time.localtime(alert.timestamp)),
+            "timestamp": _dt.datetime.fromtimestamp(alert.timestamp, tz=_dt.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            "timestamp_epoch": alert.timestamp,
             "sensor": alert.sensor_id,
             "event": alert.event_type,
-            "evidence": f"Freq {alert.dominant_frequency_hz} Hz, Pulses: {alert.pulse_count}, RMS {alert.rms_energy}",
+            "evidence": f"Freq {alert.dominant_frequency_hz:.1f} Hz, Pulses: {alert.pulse_count}, RMS {alert.rms_energy:.6f}",
         }
         print(
             f"[DETECTION] ACOUSTIC | {alert.event_type} | sensor={alert.sensor_id} | "
@@ -496,7 +498,8 @@ class RealtimeEngine:
 
     def _handle_morse_alert(self, alert: MorsePatternEvent) -> None:
         event_dict = {
-            "timestamp": time.strftime("%H:%M:%S", time.localtime(alert.timestamp)),
+            "timestamp": _dt.datetime.fromtimestamp(alert.timestamp, tz=_dt.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            "timestamp_epoch": alert.timestamp,
             "sensor": alert.sensor_id,
             "event": f"SOS Pattern ({alert.source})",
             "evidence": f"Morse: {alert.decoded_morse} (Conf: {alert.match_score * 100:.1f}%)",
@@ -517,7 +520,7 @@ class RealtimeEngine:
     def _log_system_event(self, action: str, details: str) -> None:
         entry = {
             "timestamp": time.time(),
-            "iso_time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "iso_time": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             "action": action,
             "details": details,
         }
@@ -529,5 +532,5 @@ class RealtimeEngine:
         try:
             with open(path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(payload) + "\n")
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[LOGGING ERROR] Could not write {path}: {exc}", file=sys.stderr, flush=True)
