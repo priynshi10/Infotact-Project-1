@@ -314,14 +314,12 @@ class PyTorchAutoencoderDetector:
             raise ValueError("normal_features contain NaN or Inf")
 
         if validation_features is None:
-            rng = np.random.default_rng(self.seed)
-            indices = rng.permutation(len(x))
+            # Preserve temporal order: earlier windows train, later windows validate.
+            # This is more representative for sequential room-noise recordings.
             split = max(1, int(round(0.8 * len(x))))
-            train_idx, validation_idx = indices[:split], indices[split:]
-            if len(validation_idx) == 0:
-                validation_idx = indices[-1:]
-            train_x = x[train_idx]
-            validation_x = x[validation_idx]
+            split = min(split, len(x) - 1)
+            train_x = x[:split]
+            validation_x = x[split:]
         else:
             train_x = x
             validation_x = np.asarray(validation_features, dtype=np.float32)
@@ -421,10 +419,23 @@ class PyTorchAutoencoderDetector:
             if tuple(payload["feature_names"]) != FEATURE_NAMES:
                 raise ValueError("Incompatible feature metadata")
             obj = cls()
-            obj.mean = payload["mean"].numpy()
-            obj.std = payload["std"].numpy()
+            obj.mean = payload["mean"].detach().cpu().numpy()
+            obj.std = payload["std"].detach().cpu().numpy()
             obj.threshold = float(payload["threshold"])
             obj.hidden_size = int(payload["hidden_size"])
+
+            expected_shape = (len(FEATURE_NAMES),)
+            if obj.mean.shape != expected_shape or obj.std.shape != expected_shape:
+                raise ValueError("Invalid checkpoint normalization dimensions")
+            if not np.all(np.isfinite(obj.mean)) or not np.all(np.isfinite(obj.std)):
+                raise ValueError("Checkpoint normalization contains NaN or Inf")
+            if np.any(obj.std <= 0):
+                raise ValueError("Checkpoint standard deviations must be positive")
+            if not np.isfinite(obj.threshold) or obj.threshold < 0:
+                raise ValueError("Checkpoint threshold is invalid")
+            if obj.hidden_size < 2:
+                raise ValueError("Checkpoint hidden_size is invalid")
+
             _, Autoencoder = obj._torch_and_model()
             obj.model = Autoencoder(len(FEATURE_NAMES), obj.hidden_size)
             obj.model.load_state_dict(payload["state_dict"])
