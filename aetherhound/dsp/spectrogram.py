@@ -23,6 +23,11 @@ class RollingWaterfallBuffer:
         self._timestamps = deque(maxlen=max_rows)
         self._lock = threading.Lock()
         self._frequencies: Optional[np.ndarray] = None
+        self._version = 0
+        self._cached_version = -1
+        self._cached_matrix: Optional[np.ndarray] = None
+        self._cached_timestamps: Optional[np.ndarray] = None
+        self._cached_frequencies: Optional[np.ndarray] = None
 
     def push_spectrum(
         self,
@@ -50,6 +55,7 @@ class RollingWaterfallBuffer:
             self._buffer.append(decimated_spectrum.copy())
             self._timestamps.append(timestamp)
             self._frequencies = decimated_freqs.copy()
+            self._version += 1
 
     def get_waterfall_matrix(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
@@ -57,19 +63,36 @@ class RollingWaterfallBuffer:
         Matrix shape: (num_rows, num_bins), ordered oldest to newest.
         """
         with self._lock:
-            if not self._buffer:
-                freqs = self._frequencies if self._frequencies is not None else np.zeros(self.num_bins)
-                return np.zeros((1, self.num_bins)), freqs, np.zeros(1)
+            if self._cached_version != self._version:
+                if not self._buffer:
+                    self._cached_matrix = np.zeros((1, self.num_bins))
+                    self._cached_timestamps = np.zeros(1)
+                    self._cached_frequencies = (
+                        self._frequencies.copy()
+                        if self._frequencies is not None
+                        else np.zeros(self.num_bins)
+                    )
+                else:
+                    self._cached_matrix = np.array(list(self._buffer))
+                    self._cached_timestamps = np.array(list(self._timestamps))
+                    self._cached_frequencies = (
+                        self._frequencies.copy()
+                        if self._frequencies is not None
+                        else np.zeros(self.num_bins)
+                    )
+                self._cached_version = self._version
 
-            mat = np.array(list(self._buffer))
-            times = np.array(list(self._timestamps))
-            freqs = self._frequencies.copy() if self._frequencies is not None else np.zeros(self.num_bins)
-            return mat, freqs, times
+            return (
+                self._cached_matrix.copy(),
+                self._cached_frequencies.copy(),
+                self._cached_timestamps.copy(),
+            )
 
     def clear(self) -> None:
         with self._lock:
             self._buffer.clear()
             self._timestamps.clear()
+            self._version += 1
 
 def compute_stft_spectrogram(
     samples: np.ndarray,

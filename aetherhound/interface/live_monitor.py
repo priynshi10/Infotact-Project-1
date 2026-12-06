@@ -53,6 +53,20 @@ class LiveMonitorInterface:
         self.engine = engine
         self.refresh_rate_hz = refresh_rate_hz
         self.current_fps = 0.0
+        self._spectrum_cache_processed = None
+        self._spectrum_cache = None
+        self.performance_metrics = {
+            "frames": 0,
+            "elapsed_seconds": 0.0,
+            "average_fps": 0.0,
+            "minimum_interval_fps": 0.0,
+            "p95_render_ms": 0.0,
+            "cpu_percent_avg": 0.0,
+            "memory_mb_peak": 0.0,
+            "waterfall_rows": 0,
+            "waterfall_bins": 0,
+            "waterfall_finite": False,
+        }
         self.console = Console()
         self._is_running = False
         self.operating_mode = operating_mode
@@ -222,13 +236,24 @@ class LiveMonitorInterface:
         else:
             processed = self.engine.acoustic_processor.latest_processed
             if processed is not None:
-                filtered = processed.filtered_samples
-                freqs = np.fft.rfftfreq(len(filtered), d=1.0 / max(1, processed.sample_rate_hz))
-                spectrum_db = 20.0 * np.log10(
-                    np.maximum(np.abs(np.fft.rfft(filtered * np.hanning(len(filtered)))), 1e-12)
-                )
-                spectrum = spectrum_db
-                peak_idx = int(np.argmax(spectrum)) if len(spectrum) else 0
+                if self._spectrum_cache_processed is not processed:
+                    filtered = processed.filtered_samples
+                    window = np.hanning(len(filtered))
+                    freqs_cached = np.fft.rfftfreq(
+                        len(filtered),
+                        d=1.0 / max(1, processed.sample_rate_hz),
+                    )
+                    spectrum_cached = 20.0 * np.log10(
+                        np.maximum(
+                            np.abs(np.fft.rfft(filtered * window)),
+                            1e-12,
+                        )
+                    )
+                    peak_idx_cached = int(np.argmax(spectrum_cached)) if len(spectrum_cached) else 0
+                    self._spectrum_cache = (freqs_cached, spectrum_cached, peak_idx_cached)
+                    self._spectrum_cache_processed = processed
+
+                freqs, spectrum, peak_idx = self._spectrum_cache
                 peak_freq = float(freqs[peak_idx]) if len(freqs) else 0.0
                 peak_power = float(spectrum[peak_idx]) if len(spectrum) else -120.0
             else:
@@ -275,6 +300,11 @@ class LiveMonitorInterface:
         )
         waterfall = processor.waterfall if self.signal_type == "RF" else processor.spectrogram
         matrix, _, _ = waterfall.get_waterfall_matrix()
+        self.performance_metrics["waterfall_rows"] = int(matrix.shape[0])
+        self.performance_metrics["waterfall_bins"] = int(matrix.shape[1])
+        self.performance_metrics["waterfall_finite"] = bool(
+            matrix.size > 0 and np.all(np.isfinite(matrix))
+        )
         if len(matrix) == 1 and not np.any(matrix):
             matrix = np.full((1, max(8, waterfall.num_bins)), -120.0)
 
@@ -366,18 +396,34 @@ class LiveMonitorInterface:
             except Exception:
                 is_tty = False
 
-        start_time = time.time()
+        start_time = time.monotonic()
         frame_count = 0
         fps_window_start = time.perf_counter()
+        from collections import deque
+        frame_intervals = deque(maxlen=6000)
+        render_durations = deque(maxlen=6000)
+        cpu_samples = deque(maxlen=600)
+        total_rendered_frames = 0
+        memory_peak_mb = 0.0
+        last_resource_sample = 0.0
+        previous_frame_start = None
+
         try:
+            try:
+                import psutil
+                process = psutil.Process()
+                process.cpu_percent(interval=None)
+            except Exception:
+                process = None
             with Live(
                 self.build_layout(self.engine.get_telemetry()),
                 refresh_per_second=self.refresh_rate_hz,
+                auto_refresh=False,
                 screen=True,
             ) as live:
                 while self._is_running:
                     # Check timeout if specified
-                    if max_seconds and (time.time() - start_time) >= max_seconds:
+                    if max_seconds and (time.monotonic() - start_time) >= max_seconds:
                         break
 
                     # Process non-blocking keyboard input
@@ -414,15 +460,36 @@ class LiveMonitorInterface:
 
                     # Update terminal display and measure actual render-loop FPS
                     frame_start = time.perf_counter()
+                    if previous_frame_start is not None:
+                        interval = frame_start - previous_frame_start
+                        if interval > 0:
+                            frame_intervals.append(interval)
+                    previous_frame_start = frame_start
+
                     tel = self.engine.get_telemetry()
                     live.update(self.build_layout(tel), refresh=True)
 
+                    render_elapsed = time.perf_counter() - frame_start
+                    render_durations.append(render_elapsed)
+                    total_rendered_frames += 1
                     frame_count += 1
+
                     fps_elapsed = time.perf_counter() - fps_window_start
                     if fps_elapsed >= 1.0:
                         self.current_fps = frame_count / fps_elapsed
                         frame_count = 0
                         fps_window_start = time.perf_counter()
+
+                    if process is not None and (time.monotonic() - last_resource_sample) >= 1.0:
+                        try:
+                            cpu_samples.append(process.cpu_percent(interval=None))
+                            memory_peak_mb = max(
+                                memory_peak_mb,
+                                process.memory_info().rss / (1024 * 1024),
+                            )
+                        except Exception:
+                            pass
+                        last_resource_sample = time.monotonic()
 
                     frame_elapsed = time.perf_counter() - frame_start
                     target_interval = 1.0 / max(1.0, self.refresh_rate_hz)
@@ -430,14 +497,45 @@ class LiveMonitorInterface:
                     if remaining > 0:
                         time.sleep(remaining)
 
+        except KeyboardInterrupt:
+            self.console.print("[bold yellow]Shutdown requested. Cleaning up...[/bold yellow]")
         finally:
-            if is_tty and old_settings:
-                try:
+            elapsed_total = max(0.0, time.monotonic() - start_time)
+
+            intervals = np.asarray(frame_intervals, dtype=float)
+            renders = np.asarray(render_durations, dtype=float)
+            self.performance_metrics.update({
+                "frames": total_rendered_frames,
+                "elapsed_seconds": round(elapsed_total, 3),
+                "average_fps": round(
+                    total_rendered_frames / elapsed_total, 2
+                ) if elapsed_total > 0 else 0.0,
+                "minimum_interval_fps": round(
+                    1.0 / float(np.max(intervals)), 2
+                ) if intervals.size and np.max(intervals) > 0 else 0.0,
+                "p95_render_ms": round(
+                    float(np.percentile(renders, 95)) * 1000, 2
+                ) if renders.size else 0.0,
+                "cpu_percent_avg": round(
+                    float(np.mean(cpu_samples)), 2
+                ) if cpu_samples else 0.0,
+                "memory_mb_peak": round(memory_peak_mb, 2),
+            })
+
+            try:
+                if is_tty and old_settings:
                     termios.tcsetattr(sys.stdin, termios.TCSADRAIN, old_settings)
-                except Exception:
-                    pass
-            self.engine.stop()
-            self._is_running = False
+            except Exception:
+                pass
+            finally:
+                try:
+                    self.engine.stop()
+                finally:
+                    self._is_running = False
+
+            self.console.print("\\n[bold cyan]AETHERHOUND PERFORMANCE REPORT[/bold cyan]")
+            for key, value in self.performance_metrics.items():
+                self.console.print(f"{key}: {value}")
 
 
 if __name__ == "__main__":
@@ -485,3 +583,7 @@ if __name__ == "__main__":
     )
     print("Launching AetherHound Live Terminal Monitor...")
     monitor.run(max_seconds=args.seconds)
+
+
+
+
