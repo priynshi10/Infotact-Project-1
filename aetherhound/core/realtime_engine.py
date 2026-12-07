@@ -137,6 +137,11 @@ class RealtimeEngine:
         # Telemetry & State
         self._start_time: float = 0.0
         self._telemetry = EngineTelemetry()
+        if self.autoencoder_detector is not None:
+            self._telemetry.baseline_model_status = "TRAINED"
+            self._telemetry.anomaly_threshold = float(
+                self.autoencoder_detector.threshold
+            )
         self._telemetry_lock = threading.Lock()
         self._recent_events_deque: Deque[Dict[str, str]] = deque(maxlen=20)
 
