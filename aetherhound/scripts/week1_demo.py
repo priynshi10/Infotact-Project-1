@@ -121,14 +121,19 @@ def run_acoustic_test_mode(config: HardwareConfig, non_interactive: bool = False
         print("    Feeding synthesized audio into virtual receiver pipeline (tagged SYNTHETIC SIMULATION).")
     else:
         print(f"[2/5] Physical microphone verified: {diag.mic_device.name}")
-        if not non_interactive:
+        if non_interactive:
+            print("[!] SOS speaker playback requires explicit user confirmation.")
+            print("[!] Skipping physical microphone SOS test; using labelled synthetic pipeline.")
+            use_live_mic = False
+        else:
             choice = input("\n[PROMPT] Play acoustic signal through speaker for physical microphone pickup? (y/N): ").strip().lower()
             if choice == "y":
                 player = ControlledSpeakerPlayer(max_volume=0.5)
                 print("[+] Starting speaker playback at safe volume...")
                 player.play(res.audio, res.sample_rate_hz, volume=0.4, blocking=False)
             else:
-                print("[+] Speaker playback skipped by user.")
+                print("[!] Speaker playback skipped. Physical SOS capture will NOT run.")
+                use_live_mic = False
 
     # 3. Stream through detector frame by frame and accumulate captured receiver buffer
     print("\n[3/5] Starting continuous real-time streaming acoustic analysis...")

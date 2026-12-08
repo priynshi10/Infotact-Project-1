@@ -55,6 +55,9 @@ class LiveMonitorInterface:
         self.current_fps = 0.0
         self._spectrum_cache_processed = None
         self._spectrum_cache = None
+        self._waterfall_panel_cache_key = None
+        self._waterfall_panel_cache = None
+        self._waterfall_panel_cache_metrics = None
         self.performance_metrics = {
             "frames": 0,
             "elapsed_seconds": 0.0,
@@ -91,7 +94,7 @@ class LiveMonitorInterface:
     def build_layout(self, tel: EngineTelemetry) -> Layout:
         """Construct the Rich terminal layout tree."""
         layout = Layout()
-        tel.baseline_model_status = (
+        baseline_model_status = (
             f"{self.detector_type}: TRAINED"
             if self.detector is not None
             else f"{self.detector_type}: NOT TRAINED"
@@ -162,7 +165,7 @@ class LiveMonitorInterface:
         morse_alert_str = "[bold red blink]PATTERN DETECTED (SOS)![/bold red blink]" if tel.morse_status == "PATTERN DETECTED" else "[dim]NO PATTERN[/dim]"
 
         det_table.add_row("[bold]RF CHANNEL:[/bold]", rf_alert_str, "[bold]ACOUSTIC:[/bold]", ac_alert_str)
-        det_table.add_row("[bold]MORSE:[/bold]", morse_alert_str, "[bold]ML BASELINE:[/bold]", tel.baseline_model_status)
+        det_table.add_row("[bold]MORSE:[/bold]", morse_alert_str, "[bold]ML BASELINE:[/bold]", baseline_model_status)
         if tel.anomaly_score is not None and tel.anomaly_threshold is not None:
             det_table.add_row("[bold]ML SCORE:[/bold]", f"{tel.anomaly_score:.4f} / {tel.anomaly_threshold:.4f}", "[bold]ML STATUS:[/bold]", tel.anomaly_status)
         det_table.add_row("[dim]TARGET:[/dim]", "[dim]SOS (... --- ...)[/dim]", "[dim]THREAT:[/dim]", "[dim]CPU Fan PWM[/dim]")
@@ -299,37 +302,75 @@ class LiveMonitorInterface:
             else self.engine.acoustic_processor
         )
         waterfall = processor.waterfall if self.signal_type == "RF" else processor.spectrogram
-        matrix, _, _ = waterfall.get_waterfall_matrix()
-        self.performance_metrics["waterfall_rows"] = int(matrix.shape[0])
-        self.performance_metrics["waterfall_bins"] = int(matrix.shape[1])
-        self.performance_metrics["waterfall_finite"] = bool(
-            matrix.size > 0 and np.all(np.isfinite(matrix))
-        )
-        if len(matrix) == 1 and not np.any(matrix):
-            matrix = np.full((1, max(8, waterfall.num_bins)), -120.0)
 
         height = max(4, min(8, self.console.size.height // 8))
         width = max(20, min(100, self.console.size.width - 8))
+        version = getattr(waterfall, "_version", None)
+        cache_key = (
+            id(waterfall),
+            version,
+            self.signal_type,
+            height,
+            width,
+        )
+
+        if (
+            version is not None
+            and cache_key == self._waterfall_panel_cache_key
+            and self._waterfall_panel_cache is not None
+        ):
+            rows, bins, finite = self._waterfall_panel_cache_metrics
+            self.performance_metrics["waterfall_rows"] = rows
+            self.performance_metrics["waterfall_bins"] = bins
+            self.performance_metrics["waterfall_finite"] = finite
+            return self._waterfall_panel_cache
+
+        matrix, _, _ = waterfall.get_waterfall_matrix()
+        rows = int(matrix.shape[0])
+        bins = int(matrix.shape[1])
+        finite_matrix = bool(matrix.size > 0 and np.all(np.isfinite(matrix)))
+
+        self.performance_metrics["waterfall_rows"] = rows
+        self.performance_metrics["waterfall_bins"] = bins
+        self.performance_metrics["waterfall_finite"] = finite_matrix
+
+        if len(matrix) == 1 and not np.any(matrix):
+            matrix = np.full((1, max(8, waterfall.num_bins)), -120.0)
+
         row_indices = np.linspace(0, matrix.shape[0] - 1, height).astype(int)
         bin_indices = np.linspace(0, matrix.shape[1] - 1, width).astype(int)
         data = matrix[np.ix_(row_indices, bin_indices)]
+
         finite = data[np.isfinite(data)]
         low = float(np.percentile(finite, 5)) if finite.size else -120.0
         high = float(np.percentile(finite, 95)) if finite.size else -40.0
         if high <= low:
             high = low + 1.0
+
         chars = " .:-=+*#%@"
         lines = []
         for row in data:
             lines.append("".join(
-                chars[int(np.clip((float(v) - low) / (high - low) * (len(chars) - 1), 0, len(chars) - 1))]
-                for v in row
+                chars[int(np.clip(
+                    (float(value) - low) / (high - low) * (len(chars) - 1),
+                    0,
+                    len(chars) - 1,
+                ))]
+                for value in row
             ))
-        return Panel(
-            Text("\n".join(reversed(lines)), style="cyan"),
+
+        panel = Panel(
+            Text("\\n".join(reversed(lines)), style="cyan"),
             title="[bold cyan]ROLLING SPECTROGRAM WATERFALL (NEWEST ABOVE)[/bold cyan]",
             border_style="cyan",
         )
+
+        if version is not None:
+            self._waterfall_panel_cache_key = cache_key
+            self._waterfall_panel_cache = panel
+            self._waterfall_panel_cache_metrics = (rows, bins, finite_matrix)
+
+        return panel
 
     def _load_file_frames(self, input_path: str):
         if input_path.lower().endswith(".wav"):
