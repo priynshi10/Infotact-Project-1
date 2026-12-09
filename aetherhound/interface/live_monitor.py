@@ -58,6 +58,10 @@ class LiveMonitorInterface:
         self._waterfall_panel_cache_key = None
         self._waterfall_panel_cache = None
         self._waterfall_panel_cache_metrics = None
+        self._layout_cache = None
+        self._footer_panel_cache = None
+        self._events_panel_cache_key = None
+        self._events_panel_cache = None
         self.performance_metrics = {
             "frames": 0,
             "elapsed_seconds": 0.0,
@@ -93,28 +97,29 @@ class LiveMonitorInterface:
 
     def build_layout(self, tel: EngineTelemetry) -> Layout:
         """Construct the Rich terminal layout tree."""
-        layout = Layout()
+        if self._layout_cache is None:
+            layout = Layout()
+            layout.split_column(
+                Layout(name="header", size=3),
+                Layout(name="body", ratio=2),
+                Layout(name="detection_status", size=7),
+                Layout(name="spectrum", size=7),
+                Layout(name="waterfall", size=10),
+                Layout(name="events", size=8),
+                Layout(name="footer", size=3),
+            )
+            layout["body"].split_row(
+                Layout(name="rf_monitor", ratio=1),
+                Layout(name="acoustic_monitor", ratio=1),
+            )
+            self._layout_cache = layout
+        else:
+            layout = self._layout_cache
+
         baseline_model_status = (
             f"{self.detector_type}: TRAINED"
             if self.detector is not None
             else f"{self.detector_type}: NOT TRAINED"
-        )
-
-        # Main vertical split: Header, Sensors, Detection, Spectrum, Waterfall, Events, Footer
-        layout.split_column(
-            Layout(name="header", size=3),
-            Layout(name="body", ratio=2),
-            Layout(name="detection_status", size=7),
-            Layout(name="spectrum", size=7),
-            Layout(name="waterfall", size=10),
-            Layout(name="events", size=8),
-            Layout(name="footer", size=3),
-        )
-
-        # Sensor panels: two columns for improved readability
-        layout["body"].split_row(
-            Layout(name="rf_monitor", ratio=1),
-            Layout(name="acoustic_monitor", ratio=1),
         )
 
         # 1. Header
@@ -178,45 +183,69 @@ class LiveMonitorInterface:
         layout["spectrum"].update(spectrum_panel)
         layout["waterfall"].update(self._build_waterfall_panel())
 
-        # 5. Events Table
-        event_table = Table(box=None, expand=True)
-        event_table.add_column("Timestamp (UTC)", style="cyan", min_width=24, no_wrap=True)
-        event_table.add_column("Sensor", style="yellow", width=10)
-        event_table.add_column("Event", style="bold white", width=34)
-        event_table.add_column("Evidence & Telemetry", style="dim")
-
-        if tel.recent_events:
-            for ev in list(tel.recent_events)[-4:]:
-                event_table.add_row(
+        # 5. Events panel: rebuild only when event data changes.
+        recent_events = list(tel.recent_events)[-4:] if tel.recent_events else []
+        if recent_events:
+            events_key = tuple(
+                (
                     ev.get("timestamp", "-"),
                     ev.get("sensor", "-"),
                     ev.get("event", "-"),
                     ev.get("evidence", "-"),
                 )
-        else:
-            event_table.add_row(
-                time.strftime("%H:%M:%S"),
-                "SYSTEM",
-                "Acquisition Active",
-                "Baseline ambient signals within statistical threshold bounds",
+                for ev in recent_events
             )
+        else:
+            # Refresh the idle timestamp once per second, not on every frame.
+            events_key = ("idle", int(time.time()))
 
-        layout["events"].update(
-            Panel(event_table, title="[bold]RECENT COVERT CHANNEL EVENTS[/bold]", border_style="white")
-        )
+        if events_key != self._events_panel_cache_key:
+            event_table = Table(box=None, expand=True)
+            event_table.add_column("Timestamp (UTC)", style="cyan", min_width=24, no_wrap=True)
+            event_table.add_column("Sensor", style="yellow", width=10)
+            event_table.add_column("Event", style="bold white", width=34)
+            event_table.add_column("Evidence & Telemetry", style="dim")
 
-        # 6. Controls Footer
-        footer_text = Text.from_markup(
-            "[bold white]CONTROLS:[/bold white] "
-            "[bold cyan]S[/bold cyan] = Start  |  "
-            "[bold yellow]P[/bold yellow] = Pause  |  "
-            "[bold green]R[/bold green] = Resume  |  "
-            "[bold red]X[/bold red] = Stop  |  "
-            "[bold cyan]A[/bold cyan] = Acoustic  |  "
-            "[bold yellow]F[/bold yellow] = RF  |  "
-            "[bold magenta]Q[/bold magenta] = Quit"
-        )
-        layout["footer"].update(Panel(footer_text, style="dim"))
+            if recent_events:
+                for ev in recent_events:
+                    event_table.add_row(
+                        ev.get("timestamp", "-"),
+                        ev.get("sensor", "-"),
+                        ev.get("event", "-"),
+                        ev.get("evidence", "-"),
+                    )
+            else:
+                event_table.add_row(
+                    time.strftime("%H:%M:%S"),
+                    "SYSTEM",
+                    "Acquisition Active",
+                    "Baseline ambient signals within statistical threshold bounds",
+                )
+
+            self._events_panel_cache = Panel(
+                event_table,
+                title="[bold]RECENT COVERT CHANNEL EVENTS[/bold]",
+                border_style="white",
+            )
+            self._events_panel_cache_key = events_key
+
+        layout["events"].update(self._events_panel_cache)
+
+        # 6. Static controls footer: construct once and reuse.
+        if self._footer_panel_cache is None:
+            footer_text = Text.from_markup(
+                "[bold white]CONTROLS:[/bold white] "
+                "[bold cyan]S[/bold cyan] = Start  |  "
+                "[bold yellow]P[/bold yellow] = Pause  |  "
+                "[bold green]R[/bold green] = Resume  |  "
+                "[bold red]X[/bold red] = Stop  |  "
+                "[bold cyan]A[/bold cyan] = Acoustic  |  "
+                "[bold yellow]F[/bold yellow] = RF  |  "
+                "[bold magenta]Q[/bold magenta] = Quit"
+            )
+            self._footer_panel_cache = Panel(footer_text, style="dim")
+
+        layout["footer"].update(self._footer_panel_cache)
 
         return layout
 
