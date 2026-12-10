@@ -5,6 +5,7 @@ for RF and acoustic covert channel analysis.
 """
 
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Optional, Tuple
 import numpy as np
 from scipy import signal
@@ -114,6 +115,15 @@ class StreamingEnvelopeFollower:
         return env
 
 
+
+
+@lru_cache(maxsize=32)
+def _get_lowpass_filter_coefficients(
+    normalized_cutoff: float,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Cache Butterworth coefficients for repeated audio chunks."""
+    return signal.butter(2, normalized_cutoff, btype="low")
+
 def extract_signal_envelope(
     audio: np.ndarray,
     sample_rate_hz: int,
@@ -133,7 +143,7 @@ def extract_signal_envelope(
     nyquist = 0.5 * sample_rate_hz
     norm_cutoff = min(0.45, max(0.001, cutoff_hz / nyquist))
     try:
-        b, a = signal.butter(2, norm_cutoff, btype="low")
+        b, a = _get_lowpass_filter_coefficients(norm_cutoff)
         envelope = signal.filtfilt(b, a, rectified)
         return np.maximum(envelope, 0.0).astype(np.float32)
     except Exception:
