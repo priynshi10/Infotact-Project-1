@@ -9,7 +9,7 @@
 [![Air-Gapped](https://img.shields.io/badge/Deployment-100%25%20Air--Gapped-critical)]()
 
 > **Infotact Solutions — Cybersecurity Engineering Internship**  
-> **Author:** Bharanidharan D (`Security Admin Associate L1 Intern`, Ref: `ITS/CS/1193`)
+> 
 
 ---
 
